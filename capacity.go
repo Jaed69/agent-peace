@@ -42,6 +42,7 @@ type snapshot struct {
 	zramRatio                float64
 	swap                     swapInfo
 	memoryPSI, ioPSI, cpuPSI float64
+	diskSwapMBs              float64 // being written now
 	temperature              *int
 	battery                  *batteryInfo
 }
@@ -84,6 +85,7 @@ func measure(r *reader, cfg config) snapshot {
 	s.effectiveMB = s.availableMB + s.zramGainMB
 	s.memoryPSI, s.ioPSI, s.cpuPSI = r.pressure("memory"), r.pressure("io"), r.pressure("cpu")
 	s.temperature, s.battery = r.cpuTemperature(), r.battery()
+	s.diskSwapMBs = r.diskSwapRate()
 	return s
 }
 
@@ -112,6 +114,7 @@ func brakes(s snapshot) []string {
 	add(s.memoryPSI > memoryBrake, "presión de memoria alta (%.0f %%)", s.memoryPSI)
 	add(s.ioPSI > ioBrake, "disco saturado (%.0f %%)", s.ioPSI)
 	add(s.cpuPSI > cpuBrake, "CPU saturada (%.0f %%)", s.cpuPSI)
+	add(s.diskSwapMBs > swapBrakeMBs, "escribiendo en el swap de disco a %.0f MB/s", s.diskSwapMBs)
 	if s.temperature != nil {
 		add(*s.temperature >= temperatureBrake, "temperatura de la CPU alta (%d °C)", *s.temperature)
 	}

@@ -120,6 +120,7 @@ type swapInfo struct {
 	storedBytes, compressedBytes       int64 // every zram device
 	zramMemoryBytes                    int64 // RAM they really occupy
 	diskKB, diskUsedKB                 int64
+	zramDevices                        []string // the zram devices used as swap
 }
 
 func (r *reader) swap() swapInfo {
@@ -140,6 +141,7 @@ func (r *reader) swap() swapInfo {
 			s.diskUsedKB += used
 			continue
 		}
+		s.zramDevices = append(s.zramDevices, device)
 		if disksize, ok := r.number("sys/block/" + device + "/disksize"); ok {
 			size = disksize / 1024
 		}

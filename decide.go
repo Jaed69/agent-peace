@@ -64,6 +64,7 @@ func agentState(r *reader, cfg config, s snapshot, table processTable) (running 
 func decideAgent(r *reader, cfg config, keep []string) (result answer, err error) {
 	err = withLedger(func(l *ledger) {
 		s := measure(r, cfg)
+		r.noteSwap()
 		running, costMB, limit := agentState(r, cfg, s, r.processes())
 		now := r.now()
 		l.Agent.reconcile(running, now)
@@ -103,6 +104,7 @@ func decideHeavy(r *reader, cfg config, command string, keep []string) (result a
 			l.Heavy.keep(keep, now)
 			l.Agent.keep(keep, now)
 			s := measure(r, cfg)
+			r.noteSwap()
 			load := heavyLoadOf(l, history, r.labelledJobs(jobs), use, now)
 			load.next = next
 			result = answer{Heavy: &heavy, Running: load.running + load.waiting, Limit: heavyMax(s, cfg)}

@@ -50,6 +50,7 @@ type report struct {
 	Zram           zramReport         `json:"zram"`
 	DiskSwapMB     int                `json:"disk_swap_mb"`
 	DiskSwapUsedMB int                `json:"disk_swap_used_mb"`
+	DiskSwapMBs    float64            `json:"disk_swap_write_mb_s"`
 	Temperature    *int               `json:"temperature_c"`
 	Battery        *batteryInfo       `json:"battery"`
 	Pressure       map[string]float64 `json:"pressure"`
@@ -82,7 +83,7 @@ func status(cfg config) report {
 		Zram: zramReport{int(s.swap.zramSizeKB / 1024), int(s.swap.zramUsedKB / 1024), s.zramRatio,
 			int(s.swap.zramMemoryBytes / mib)},
 		DiskSwapMB: int(s.swap.diskKB / 1024), DiskSwapUsedMB: int(s.swap.diskUsedKB / 1024),
-		Temperature: s.temperature, Battery: s.battery,
+		Temperature: s.temperature, Battery: s.battery, DiskSwapMBs: s.diskSwapMBs,
 		Pressure:  map[string]float64{"memory": s.memoryPSI, "io": s.ioPSI, "cpu": s.cpuPSI},
 		Agents:    agentReport{Running: len(running), Pending: len(approvals.Agent.Approvals), Limit: limit, Max: agentCap(s, cfg), CostMB: costMB},
 		Heavy:     heavyReport{Running: len(jobs), Pending: len(approvals.Heavy.Approvals), Slots: heavyMax(s, cfg), Jobs: use},
@@ -136,8 +137,8 @@ func (s report) text() string {
 		line("zram: no hay")
 	}
 	if s.DiskSwapMB > 0 {
-		line("Swap en disco: %s usados de %s (solo red de seguridad, no cuenta)",
-			gigabytes(s.DiskSwapUsedMB), gigabytes(s.DiskSwapMB))
+		line("Swap en disco: %s usados de %s (solo red de seguridad, no cuenta); escribiendo %.0f MB/s",
+			gigabytes(s.DiskSwapUsedMB), gigabytes(s.DiskSwapMB), s.DiskSwapMBs)
 	}
 	var sensors []string
 	if s.Temperature != nil {

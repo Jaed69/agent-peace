@@ -49,7 +49,7 @@ Compílalo para su procesador (`GOARCH=arm64` si es ARM). No funciona en Windows
 | Reserva | 25 % de la RAM, entre 2 y 8 GB (máquinas de menos de 8 GB: como mucho 30 %) |
 | Memoria libre | la disponible + lo que se ganaría comprimiendo en el zram libre. El swap en disco no cuenta |
 | Subagentes (en toda la máquina) | los que corren + los que caben, entre 1 y el menor de `max_agents` y la mitad de los núcleos. Un subagente es un `pi` cuyo padre directo es otro `pi` |
-| Frenos | presión de memoria, disco o CPU; CPU a 90 °C; batería bajo 15 % sin cargador. El primero siempre entra si queda 8 % de RAM |
+| Frenos | presión de memoria, disco o CPU; escritura en el swap de disco de más de 10 MB/s; CPU a 90 °C; batería bajo 15 % sin cargador. El primero siempre entra si queda 8 % de RAM |
 | Pesados a la vez | por lo que gastan de verdad; ver abajo. Sin ninguno en marcha, siempre se puede |
 | Qué es pesado | suites completas y builds, también dentro de `docker run`, `exec` y `compose run`. Nombrarlos (`echo`, `grep`, `command -v`, `--help`) no cuenta |
 | Trabajos largos | dejan de ocupar turno a los 30 min; los que no terminan solos (`compose up` sin `-d`, `--watch`) a los 5 min |
@@ -90,6 +90,10 @@ Si el agente no puede empezar algo, la extensión reintenta durante 20 s (`AFORO
 lanzarlas una tras otra. Al terminar un comando pesado, su turno queda libre en el acto.
 Si `aforo` falta, falla, tarda más de 3 s o no puede anotar el permiso en 1 s, **deja pasar**; la
 extensión avisa una vez por sesión cuando `aforo` no responde.
+
+El swap de disco lleno no frena; escribir en él sin parar, sí. El ritmo sale de `pswpout` menos lo que
+se escribió en zram, comparado con una lectura de hace entre 2 s y 2 min que dejan el servicio y cada
+pregunta: nadie espera por ella. Sin esos contadores, no frena.
 
 El servicio duerme hasta que el kernel avisa de presión de memoria, o 30 s. No escribe en disco: solo
 anota en `$XDG_RUNTIME_DIR/aforo` (en memoria) lo que la unidad tenía antes, para devolverlo aunque

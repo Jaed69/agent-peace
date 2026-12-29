@@ -353,6 +353,7 @@ func serve(warn io.Writer) {
 	loop(events, stop, interval, pressureGap, func() {
 		c.tick()
 		c.learn()
+		c.r.noteSwap()
 	})
 	c.release()
 }
