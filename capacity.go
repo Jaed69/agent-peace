@@ -6,6 +6,7 @@ package main
 import (
 	"fmt"
 	"math"
+	"strings"
 )
 
 const (
@@ -168,3 +169,7 @@ func ceilingMB(r *reader, cfg config) int {
 	}
 	return min(max(ceiling, total*40/100), total*85/100)
 }
+
+func gigabytes(mb int) string { return fmt.Sprintf("%.1f GB", float64(mb)/1024) }
+
+func join(parts []string) string { return strings.Join(parts, "; ") }

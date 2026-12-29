@@ -110,10 +110,6 @@ func (r *reader) serviceCost(table processTable, now float64) *serviceReport {
 	return nil
 }
 
-func gigabytes(mb int) string { return fmt.Sprintf("%.1f GB", float64(mb)/1024) }
-
-func join(parts []string) string { return strings.Join(parts, "; ") }
-
 func (s report) text() string {
 	var out strings.Builder
 	line := func(format string, values ...any) { fmt.Fprintf(&out, format+"\n", values...) }
