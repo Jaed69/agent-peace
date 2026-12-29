@@ -360,3 +360,15 @@ func TestJSONWithoutCommand(t *testing.T) {
 		t.Errorf("%+v", r)
 	}
 }
+
+func TestVersion(t *testing.T) {
+	s := newSandbox(t)
+	r := s.cli("--version")
+	name, version, _ := strings.Cut(strings.TrimSuffix(r.out, "\n"), " ")
+	if r.code != 0 || r.errOut != "" || name != "agent-peace" || version == "" || strings.Contains(version, "\n") {
+		t.Errorf("%+v", r)
+	}
+	if help := s.cli("help"); !strings.Contains(help.out, "--version") {
+		t.Errorf("%s", help.out)
+	}
+}

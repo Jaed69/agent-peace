@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"runtime/debug"
 	"slices"
 	"strconv"
 	"strings"
@@ -25,6 +26,7 @@ const help = `agent-peace: how much work this machine can take right now.
   agent-peace install [--dry-run]     install for your user, without root, turned off
   agent-peace uninstall [--dry-run]   turn everything off and leave it all as it was
   agent-peace help                this help
+  agent-peace --version           the version
 
 Used by the extension and the service:
   agent-peace subagent [--json]   may another subagent start? (yes keeps a place)
@@ -70,6 +72,14 @@ func run(args []string, in io.Reader, out, errOut io.Writer) int {
 	}
 	if command == "help" || command == "--help" || command == "-h" {
 		fmt.Fprint(out, help)
+		return 0
+	}
+	if command == "--version" {
+		version := "(unknown)"
+		if info, ok := debug.ReadBuildInfo(); ok && info.Main.Version != "" {
+			version = info.Main.Version // the tag, when built with `go install`
+		}
+		fmt.Fprintln(out, "agent-peace", version)
 		return 0
 	}
 	if command == "release" && len(args) == 1 {

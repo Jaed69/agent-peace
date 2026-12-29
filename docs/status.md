@@ -1,0 +1,57 @@
+# Status
+
+Version 0.1.0, 2026-12-29.
+
+## Checked on a real laptop
+
+With Gentle Shell sessions on one Linux laptop (16 cores, 15 GB of RAM), with builds made before the tool was
+renamed and its messages moved to English:
+
+- installing leaves `subagents.json` unchanged, starts no service and sets no ceiling;
+- on for one chat: that chat was refused while another one, off, ran at once; the chat was forgotten when it
+  closed;
+- on for a project: a chat in a subfolder was held, one in a folder whose name only starts alike was not;
+- a free turn runs; a taken one is refused after the wait, with its reason;
+- turns by cost: with a light test run going, a second one started at once;
+- the subagent limit counts the subagents of other chats;
+- the memory ceiling and CPU weight were set and, after the service was killed, restored;
+- uninstalling left `subagents.json` byte for byte as before.
+
+The last five were checked when the tool was still on for everything once installed, before `on` and `off`
+existed.
+
+## Checked only in tests
+
+- learning what commands take;
+- `on --all` in its present form;
+- the disk-swap brake;
+- the Docker script.
+
+## Measured costs
+
+- Service at rest, 2026-12-29, the laptop above: 8 MB of resident memory, 0 bytes written to disk.
+- The tests fail if the service at rest uses more than one CPU tick in 3 seconds or more than 10 MB, or if a
+  decision takes more than 50 ms (median) with 600 processes to look at.
+- Where it is off, the extension reads one small file for each call it could hold and starts no process.
+
+## Known limits
+
+- Linux with systemd and cgroup v2 only; pi and Gentle Shell only.
+- pi's `monitor` tool also runs commands, and they are not checked.
+- Only the [listed commands](how-it-works.md#what-counts-as-heavy) are heavy. Script files and `make` are not
+  looked into.
+- The project scope follows the folder the call comes from: `cd elsewhere && cargo build` still counts for the
+  chat's folder, and a subagent working outside the folder (a worktree elsewhere) is not held.
+- Memory ceiling, CPU weight and learning exist only with `on --all`. Without the service, the disk-swap brake
+  needs an earlier question to compare with.
+- Commands shorter than about 8 seconds never get enough samples to be "known".
+- A command line with several heavy steps is recorded as one run, under the name of its first one.
+- With `heavy_slots` set, heavy commands ignore the pressure, temperature and battery brakes.
+
+## Planned
+
+Not built yet:
+
+- measuring and comparing tools, by command;
+- a review of one chat's resource use, by command;
+- support for more agent programs.

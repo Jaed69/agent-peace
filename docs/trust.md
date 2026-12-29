@@ -1,0 +1,48 @@
+# Trust: what it touches and what could go wrong
+
+agent-peace runs as your user. Only the optional Docker script needs root, and you run it yourself. No security
+company has audited it.
+
+## What it writes
+
+| When | What |
+|---|---|
+| `install` | `~/.local/bin/agent-peace`, `<agent home>/extensions/agent-peace.ts`, `~/.local/state/agent-peace/install.json` |
+| `on` (chat or project) | `~/.local/state/agent-peace/on.json` |
+| `on --all` | also `~/.config/systemd/user/agent-peace.service` (enabled and started), `max_concurrency` in `<agent home>/subagents.json` (the old value is recorded), and `MemoryHigh` and `CPUWeight` of your agents' unit, set with `systemctl --user set-property --runtime`, so a reboot drops them |
+| While it is used | `$XDG_RUNTIME_DIR/agent-peace/`: approvals, the queue, the limits to give back. It lives in memory. |
+| While on `--all` | `~/.local/state/agent-peace/history.jsonl`: what heavy commands took, at most 500 lines, readable only by you |
+| Docker script (`sudo`) | `/etc/docker/daemon.json` (with a backup) and `/etc/systemd/system/agent_peace_docker.slice` |
+
+`install` also removes what an earlier version of this tool, under its first name, left behind, after giving
+back what that version had changed.
+
+## What it reads
+
+`/proc` (process names, command lines and memory, to see what is running), `/sys` and cgroup files (memory,
+CPU, temperature, battery), its own files, and `subagents.json`. It never opens credential files such as
+`auth.json`. Command lines are read to recognise heavy jobs and are not stored: the history keeps the program
+and subcommand (for example `cargo build`) and a fingerprint of the folder.
+
+## Network
+
+None. The program imports no networking code and sends nothing anywhere.
+
+## What could break
+
+- **A call is refused when it could have run.** The agent waits up to 20 seconds and is told why. Turn it off
+  with `agent-peace off` and the same scope.
+- **The memory ceiling slows your agents** (`--all` only). `MemoryHigh` makes them swap instead of growing.
+  `agent-peace off --all` gives back what the unit had.
+- **It may not protect you.** It fails open: if something in it breaks, calls go through unchecked. Commands it
+  does not recognise, and pi's `monitor` tool, are not checked at all.
+- **A change in pi** (tool names, extension API or process names) can make it stop holding anything.
+
+## Removing it
+
+`agent-peace uninstall` turns everything off, gives back `max_concurrency` (unless you changed it since) and
+the unit's limits, and removes the service, the extension, the program, the switch and the history. If a step
+fails, the program and its record stay so that you can run it again.
+
+It leaves your `~/.config/agent-peace/config.json`, the temporary files in the runtime folder, and the copy that
+`go install` put in Go's bin folder. It does not undo the Docker script: run it with `--remove`.
