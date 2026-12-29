@@ -488,3 +488,39 @@ func TestRemovingNeedsNoValidator(t *testing.T) {
 		t.Errorf("%v", d.json())
 	}
 }
+
+// --- a unit that no longer exists ---
+
+// What systemd 261 answers for a unit that does not exist.
+const goneUnit = `case "$*" in *set-property*old.service*)
+	echo "Failed to set unit properties on old.service: Unit old.service not found." >&2; exit 1 ;; esac
+`
+
+// S9: a unit that is gone has no limits to give back, so the new one gets its own.
+func TestServiceMovesOnWhenTheOldUnitIsGone(t *testing.T) {
+	st := newServiceTest(t)
+	st.script("systemctl", goneUnit+`echo "$@" >> "`+st.log+`"`+"\n")
+	st.writeFile(filepath.Join(st.run, "aforo/ceiling.json"), `{"unit":"old.service","memory_high":"infinity","cpu_weight":""}`, 0o600)
+	st.unit(agentUnit)
+	cmd := st.start()
+	calls := strings.Join(st.settle(1), "\n")
+	stop(t, cmd)
+	if !strings.Contains(calls, agentUnit+" CPUWeight=60 MemoryHigh=") {
+		t.Errorf("the new unit got no ceiling: %q", calls)
+	}
+}
+
+// S13: and it does not keep aforo installed forever.
+func TestUninstallWhenTheUnitIsGone(t *testing.T) {
+	it := newInstallTest(t)
+	it.ok("instalar")
+	record := filepath.Join(it.run, "aforo/ceiling.json")
+	it.writeFile(record, `{"unit":"old.service","memory_high":"infinity","cpu_weight":""}`, 0o600)
+	it.script("systemctl", goneUnit)
+	it.ok("desinstalar")
+	for _, path := range []string{record, filepath.Join(it.home, ".local/bin/aforo")} {
+		if _, err := os.Stat(path); err == nil {
+			t.Errorf("still there: %s", path)
+		}
+	}
+}

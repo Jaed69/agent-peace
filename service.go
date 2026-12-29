@@ -137,6 +137,11 @@ var errNoManager = errors.New("no hay gestor de servicios del usuario")
 // The bus socket is not there, as opposed to a manager that refused or failed.
 var unreachable = regexp.MustCompile(`Failed to connect to .*(No such file or directory|No medium found|not defined)`)
 
+// errNoUnit: the unit does not exist, so it has no limits.
+var errNoUnit = errors.New("la unidad ya no existe")
+
+var notFound = regexp.MustCompile(`Unit \S+ not found`)
+
 func runSystemctl(args ...string) error {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
@@ -149,6 +154,8 @@ func runSystemctl(args ...string) error {
 	}
 	if unreachable.Match(out) {
 		err = errNoManager
+	} else if notFound.Match(out) {
+		err = errNoUnit
 	}
 	return fmt.Errorf("systemctl %s: %w %s", strings.Join(args, " "), err, out)
 }
@@ -204,12 +211,13 @@ func forgetLimits() error {
 	return nil
 }
 
-// restoreLimits gives a unit back what it had. The record stays unless it worked.
+// restoreLimits gives a unit back what it had. The record stays unless it worked
+// or the unit is gone.
 func restoreLimits(l limits) error {
 	if l.Unit == "" {
 		return nil
 	}
-	if err := setProperties(l.Unit, "MemoryHigh="+l.High, "CPUWeight="+l.Weight); err != nil {
+	if err := setProperties(l.Unit, "MemoryHigh="+l.High, "CPUWeight="+l.Weight); err != nil && !errors.Is(err, errNoUnit) {
 		return err
 	}
 	return forgetLimits()
