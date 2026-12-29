@@ -57,6 +57,7 @@ type report struct {
 	Agents         agentReport        `json:"agents"`
 	Heavy          heavyReport        `json:"heavy"`
 	CeilingMB      int                `json:"memory_high_mb"`
+	CeilingProblem string             `json:"memory_high_problem,omitempty"` // why the service leaves it alone
 	Service        *serviceReport     `json:"service"`
 }
 
@@ -89,6 +90,9 @@ func status(cfg config) report {
 		Heavy:     heavyReport{Running: len(jobs), Pending: len(approvals.Heavy.Approvals), Slots: heavyMax(s, cfg), Jobs: use},
 		CeilingMB: ceilingMB(r, cfg),
 		Service:   r.serviceCost(table, now),
+	}
+	if _, err := readLimits(); err != nil {
+		result.CeilingProblem = err.Error()
 	}
 	a, h := &result.Agents, &result.Heavy
 	a.Allowed, a.Reason = agentVerdict(s, cfg, a.Running+a.Pending, limit, costMB)
@@ -167,6 +171,9 @@ func (s report) text() string {
 		line("  %s: %s, %.1f núcleos", job.Name, gigabytes(job.MemoryMB), job.Cores)
 	}
 	line("Techo de memoria para los agentes: %s", gigabytes(s.CeilingMB))
+	if s.CeilingProblem != "" {
+		line("  El servicio lo tiene suspendido: %s", s.CeilingProblem)
+	}
 	if c := s.Service; c != nil {
 		line("Servicio aforo: %.1f MB de memoria, %.3f %% de un núcleo (%.1f s de CPU desde que arrancó)",
 			c.MemoryMB, c.CPUPercent, c.CPUSeconds)

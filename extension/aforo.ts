@@ -43,7 +43,10 @@ function program(): string {
 	return process.env.AFORO_BIN || (existsSync(installed) ? installed : "aforo");
 }
 
-type Answer = { allowed?: boolean; running?: number; limit?: number; reason?: string; approval?: string; sibling?: boolean };
+type Answer = {
+	allowed?: boolean; running?: number; limit?: number; reason?: string; approval?: string;
+	sibling?: boolean; fixed?: boolean;
+};
 
 // Resolves to null when there is no usable answer.
 // folder is where the command would run: aforo learns what it takes in each project.
@@ -101,10 +104,12 @@ function pause(milliseconds: number, signal?: AbortSignal): Promise<void> {
 }
 
 function refusal(kind: string, answer: Answer | null) {
-	const { running = 0, limit = 0, reason = "", sibling = false } = answer ?? {};
+	const { running = 0, limit = 0, reason = "", sibling = false, fixed = false } = answer ?? {};
+	// By cost there is no number to reach; a configured one is worth naming.
+	const [tope, cap] = fixed ? [`; límite fijo: ${limit}`, `, fixed limit ${limit}`] : ["", ""];
 	const [es, en] = kind === "agente"
 		? [`no entra otro subagente ahora. Corren ${running} y el límite es ${limit}`, `No room for another subagent: ${running} running, limit ${limit}`]
-		: [`no hay turno para otro comando pesado ahora (en marcha o por empezar: ${running})`, `No turn for another heavy command now (running or about to start: ${running})`];
+		: [`no hay turno para otro comando pesado ahora (en marcha o por empezar: ${running}${tope})`, `No turn for another heavy command now (running or about to start: ${running}${cap})`];
 	const [why, todo, what] = sibling
 		? [
 			"el cupo lo tiene apartado otra llamada de este mismo mensaje, que no empieza hasta que se revisen todas, así que esperar no sirve",

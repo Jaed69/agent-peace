@@ -5,6 +5,7 @@ package main
 import (
 	"bytes"
 	"fmt"
+	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
@@ -242,31 +243,62 @@ func TestManyRequestsWhileAJobRunsGetOne(t *testing.T) {
 	}
 }
 
+// sampledDuring says whether the job's memory was read while ask ran, which
+// only the sample does: the file is a FIFO, whose writer gets through only if
+// somebody opens it.
+func (s *sandbox) sampledDuring(pid int, ask func()) bool {
+	s.t.Helper()
+	fifo := filepath.Join(s.root, fmt.Sprintf("proc/%d/smaps_rollup", pid))
+	_ = os.Remove(fifo)
+	if err := syscall.Mkfifo(fifo, 0o644); err != nil {
+		s.t.Fatal(err)
+	}
+	read := make(chan struct{})
+	go func() {
+		defer close(read)
+		if file, err := os.OpenFile(fifo, os.O_WRONLY, 0); err == nil {
+			_, _ = file.WriteString("Pss: 102400 kB\n")
+			file.Close()
+		}
+	}()
+	ask()
+	select {
+	case <-read:
+		return true
+	case <-time.After(time.Second):
+	}
+	release, err := os.OpenFile(fifo, os.O_RDONLY|syscall.O_NONBLOCK, 0) // lets the writer go
+	if err != nil {
+		s.t.Fatal(err)
+	}
+	defer release.Close()
+	<-read
+	return false
+}
+
 // The second reading costs 100 ms: only when nothing cheaper has said no.
 func TestCPUIsSampledOnlyWhenItDecides(t *testing.T) {
 	s := newSandbox(t)
 	m := s.idle(32*gb, 16)
-	took := func() time.Duration {
+	sampled := func() bool {
 		s.forget()
-		best := time.Hour
-		for range 3 {
-			start := time.Now()
-			s.heavy("cargo build")
-			best = min(best, time.Since(start))
-			s.forget()
-		}
-		return best
-	}
-	if d := took(); d >= 90*time.Millisecond {
-		t.Errorf("nothing running: %v", d)
+		return s.sampledDuring(10, func() { s.heavy("cargo build") })
 	}
 	m.process(proc{pid: 10, argv: []string{"cargo", "build"}, start: 998})
-	if d := took(); d >= 90*time.Millisecond {
-		t.Errorf("a young job: %v", d)
+	if sampled() {
+		t.Error("a young job")
 	}
-	m.job(10, 100)
-	if d := took(); d < 100*time.Millisecond || d > 400*time.Millisecond {
-		t.Errorf("a settled job: %v", d)
+	m.process(proc{pid: 10, argv: []string{"cargo", "build"}, start: 985})
+	if !sampled() {
+		t.Error("a settled job")
+	}
+	// The approval just granted has not started: nothing to measure for.
+	if s.sampledDuring(10, func() { s.heavy("cargo build") }) {
+		t.Error("an approval is waiting")
+	}
+	m.pressure("memory", 90)
+	if sampled() {
+		t.Error("a brake is on")
 	}
 }
 

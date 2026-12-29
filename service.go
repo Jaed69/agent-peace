@@ -177,17 +177,18 @@ type limits struct {
 
 func limitsPath() string { return filepath.Join(stateDir(), "ceiling.json") }
 
-// readLimits is empty only if there is no record. A damaged one is an error:
-// what the unit had is unknown, not "nothing was changed".
+// readLimits is empty only if there is no record. One that cannot be read, or is
+// damaged, is an error: what the unit had is unknown, not "nothing was changed".
 func readLimits() (limits, error) {
 	var l limits
 	data, err := os.ReadFile(limitsPath())
 	if errors.Is(err, fs.ErrNotExist) {
 		return l, nil
 	}
-	if err == nil {
-		err = json.Unmarshal(data, &l)
+	if err != nil { // it may be whole: no advice to delete it
+		return limits{}, fmt.Errorf("no puedo leer el registro de los límites anteriores: %w", err)
 	}
+	err = json.Unmarshal(data, &l)
 	if err == nil && (l.Unit == "" || l.High == "") {
 		err = errors.New("está incompleto")
 	}

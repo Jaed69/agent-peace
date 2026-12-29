@@ -17,6 +17,8 @@ type answer struct {
 	Approval string `json:"approval,omitempty"`
 	// Sibling: only the caller's own unstarted approvals are in the way.
 	Sibling bool `json:"sibling,omitempty"`
+	// Fixed: the limit is the one set in the configuration.
+	Fixed bool `json:"fixed,omitempty"`
 }
 
 func (a answer) text() string {
@@ -144,7 +146,7 @@ func decideHeavy(r *reader, cfg config, command string, who asker) (result answe
 			r.noteSwap()
 			load := heavyLoadOf(l, history, r.labelledJobs(jobs), use, now)
 			load.next, load.ahead = next, l.Heavy.arrive(who.turn, 0, now)
-			result = answer{Heavy: &heavy, Running: load.running + load.waiting, Limit: heavyMax(s, cfg)}
+			result = answer{Heavy: &heavy, Running: load.running + load.waiting, Limit: heavyMax(s, cfg), Fixed: cfg.HeavySlots > 0}
 			result.Allowed, result.Reason, unmeasured = heavyVerdict(s, cfg, load)
 			if result.Allowed {
 				result.Approval = l.Heavy.grant(now, 0)

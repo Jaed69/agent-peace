@@ -105,7 +105,8 @@ pregunta: nadie espera por ella. Sin esos contadores, no frena.
 El servicio duerme hasta que el kernel avisa de presión de memoria, o 30 s. No escribe en disco: solo
 anota en `$XDG_RUNTIME_DIR/aforo` (en memoria) lo que la unidad tenía antes, para devolverlo aunque
 el servicio muera. `aforo servicio --soltar` lo devuelve a mano y sale con 1 si no puede. Si ese
-registro está dañado, lo dice y no cambia nada: revisa los límites de la unidad y bórralo.
+registro está dañado o no se puede leer, no cambia nada y `aforo` lo muestra; uno dañado se borra
+después de revisar los límites de la unidad.
 `aforo estado` muestra cuánta memoria y CPU gasta él mismo.
 
 ## Ajustes
