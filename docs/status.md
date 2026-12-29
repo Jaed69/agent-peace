@@ -25,13 +25,15 @@ With version 0.1.0 itself, installed from GitHub on the same laptop:
 - installing removed the tool under its first name, left `subagents.json` unchanged, and started no service;
 - off, a new chat asked nothing; on for its project, it asked for a turn for `npm test` and gave it back.
 
+With version 0.2.0, installed the same way: off, nothing was counted; on for a project, one heavy command was
+counted and `report` showed it. Waits, refusals and failures in the report are checked only in tests.
+
 ## Checked only in tests
 
 - learning what commands take;
 - `on --all` in its present form;
 - the disk-swap brake;
-- the Docker script;
-- `report` and the count it reads (0.2.0).
+- the Docker script.
 
 ## Measured costs
 
