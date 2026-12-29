@@ -70,9 +70,9 @@ func status(cfg config) report {
 	now := r.now()
 
 	running, costMB, limit := agentState(r, cfg, s, table)
-	approvals.Agent.reconcile(running, now)
+	approvals.Agent.reconcile(running, now, func(pid int) int { return table.chatOf(pid, cfg.ProcessNames) })
 	jobs := r.heavyJobs(table, cfg)
-	approvals.Heavy.reconcile(jobs, now)
+	approvals.Heavy.reconcile(jobs, now, nil)
 	use := []jobUse{}
 	if len(jobs) > 0 {
 		use = r.measureJobs(cfg)

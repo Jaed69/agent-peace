@@ -52,8 +52,9 @@ type ledger struct {
 }
 
 // reconcile drops expired approvals and lets each new process consume one that
-// was granted before it started.
-func (b *book) reconcile(running []*process, now float64) {
+// was granted before it started, of its own chat if there is one. chatOf may be
+// nil: heavy approvals have no chat.
+func (b *book) reconcile(running []*process, now float64, chatOf func(pid int) int) {
 	b.Approvals = slices.DeleteFunc(b.Approvals, func(a approval) bool {
 		return a.Expires <= now || a.Granted > now+1 // the second: left from another boot
 	})
@@ -61,6 +62,7 @@ func (b *book) reconcile(running []*process, now float64) {
 	slices.SortFunc(running, byStart)
 	used := b.Consumed
 	b.Consumed = nil
+	var fresh []*process
 	for _, p := range running {
 		id := processID{p.pid, p.start}
 		if i := slices.IndexFunc(used, func(u use) bool { return u.processID == id }); i >= 0 {
@@ -68,11 +70,29 @@ func (b *book) reconcile(running []*process, now float64) {
 			used = slices.Delete(used, i, i+1)
 			continue
 		}
+		fresh = append(fresh, p)
+	}
+	// match gives p the oldest approval it may use, of chat only unless that is 0.
+	match := func(p *process, chat int) bool {
 		started := float64(p.start)/ticksPerSecond + 0.01
-		if i := slices.IndexFunc(b.Approvals, func(a approval) bool { return a.Granted <= started }); i >= 0 {
-			b.Consumed = append(b.Consumed, use{id, b.Approvals[i]})
+		i := slices.IndexFunc(b.Approvals, func(a approval) bool {
+			return a.Granted <= started && (chat == 0 || a.Chat == chat)
+		})
+		if i >= 0 {
+			b.Consumed = append(b.Consumed, use{processID{p.pid, p.start}, b.Approvals[i]})
 			b.Approvals = slices.Delete(b.Approvals, i, i+1)
 		}
+		return i >= 0
+	}
+	// Each chat's own first, so that none takes another's while that one has its own.
+	if chatOf != nil {
+		fresh = slices.DeleteFunc(fresh, func(p *process) bool {
+			chat := chatOf(p.pid)
+			return chat != 0 && match(p, chat)
+		})
+	}
+	for _, p := range fresh {
+		match(p, 0)
 	}
 	for _, u := range used { // ended, but its approval may turn out to be another call's
 		if u.Approval.Expires > now {

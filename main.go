@@ -84,8 +84,11 @@ func run(args []string, in io.Reader, out, errOut io.Writer) int {
 			i++
 			opts.asker.turn = args[i]
 		default: // --chat
-			i++
-			opts.asker.chat, _ = strconv.Atoi(args[i])
+			chat, err := strconv.Atoi(args[i+1])
+			if known = err == nil && chat > 0; known {
+				i++
+				opts.asker.chat = chat
+			}
 		}
 	}
 	if !known {

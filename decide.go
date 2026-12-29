@@ -79,15 +79,16 @@ func decideAgent(r *reader, cfg config, who asker) (result answer, err error) {
 		table := r.processes()
 		running, costMB, limit := agentState(r, cfg, s, table)
 		now := r.now()
-		l.Agent.reconcile(running, now)
+		chatOf := func(pid int) int { return table.chatOf(pid, cfg.ProcessNames) }
+		l.Agent.reconcile(running, now, chatOf)
 		l.Agent.keep(keep, now)
 		l.Heavy.keep(keep, now)
 		result = answer{Running: len(running) + len(l.Agent.Approvals), Limit: limit}
 
-		chat := table.chatOf(who.chat, cfg.ProcessNames)
+		chat := chatOf(who.chat)
 		has := map[int]int{} // subagents of each chat, running or approved
 		for _, p := range running {
-			has[table.chatOf(p.pid, cfg.ProcessNames)]++
+			has[chatOf(p.pid)]++
 		}
 		for _, a := range l.Agent.Approvals {
 			has[a.Chat]++
@@ -139,7 +140,7 @@ func decideHeavy(r *reader, cfg config, command string, who asker) (result answe
 		err = withLedger(func(l *ledger) {
 			jobs := r.heavyJobs(r.processes(), cfg)
 			now := r.now()
-			l.Heavy.reconcile(jobs, now)
+			l.Heavy.reconcile(jobs, now, nil)
 			l.Heavy.keep(keep, now)
 			l.Agent.keep(keep, now)
 			s := measure(r, cfg)
@@ -154,8 +155,10 @@ func decideHeavy(r *reader, cfg config, command string, who asker) (result answe
 			} else if own := l.Heavy.pending(keep); own > 0 {
 				// By cost, nothing else starts until the caller's own approved call has.
 				result.Sibling = cfg.HeavySlots == 0
-				if !result.Sibling {
-					load.waiting, load.ahead = load.waiting-own, 0
+				// In fixed mode, only if the turns are full and would not be without
+				// them: a turn that is free but kept for the queue is worth waiting for.
+				if !result.Sibling && load.running+load.waiting >= result.Limit {
+					load.waiting -= own
 					result.Sibling, _, _ = heavyVerdict(s, cfg, load)
 				}
 			}

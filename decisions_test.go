@@ -68,8 +68,9 @@ func TestWaitIsTwentySeconds(t *testing.T) { // S10
 	if got := e.play(spawn); got[0].Result == nil {
 		t.Fatalf("%+v", got)
 	}
-	if asks := len(e.asked()); asks != 5 || e.waited != 20000 {
-		t.Errorf("%d asks over %d ms, want 5 over 20000", asks, e.waited)
+	// Five asks, then the place in the queue is given back.
+	if calls := len(e.asked()); calls != 6 || e.waited != 20000 {
+		t.Errorf("%d calls over %d ms, want 6 over 20000", calls, e.waited)
 	}
 }
 

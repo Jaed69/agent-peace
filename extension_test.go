@@ -140,7 +140,7 @@ func TestExtensionRetriesThenBlocks(t *testing.T) {
 			t.Errorf("reason lacks %q: %s", part, got[0].Result.Reason)
 		}
 	}
-	if n := len(e.asked()); n != 6 { // one, then every 5 s for 25 s
+	if n := len(e.asked()); n != 7 { // one, then every 5 s for 25 s, then gives its place back
 		t.Errorf("asked %d times", n)
 	}
 }

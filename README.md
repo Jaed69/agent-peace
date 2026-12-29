@@ -91,7 +91,8 @@ nunca la baja de lo que vale un comando desconocido (así, lo que dura menos de 
 ### Quién espera
 
 - **Comandos pesados**: empiezan en el orden en que pidieron. Quien espera conserva su sitio mientras
-  vuelve a preguntar; si deja de hacerlo, en 10 s lo pierde. Sin nada en marcha no se frena a nadie.
+  vuelve a preguntar (cada 6 s como mucho); si se rinde lo devuelve, y si deja de preguntar, en 10 s
+  lo pierde. Sin nada en marcha no se frena a nadie.
 - **Subagentes**: si otro chat espera cupo, el chat que ya tiene su parte (el límite repartido entre los
   chats que tienen o piden) le deja el siguiente. Un chat es un `pi` con los `pi` que cuelgan de él.
 

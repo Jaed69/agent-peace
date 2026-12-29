@@ -141,26 +141,33 @@ export default function (pi: any) {
 		} else if (tool !== "subagent_run" && tool !== "subagent_continue") return;
 
 		const signal: AbortSignal | undefined = ctx?.signal;
-		const every = setting("AFORO_RETRY_MS", 5000) || 5000;
+		// A place in the queue lasts 10 s without asking: never pause that long, even with a slow answer.
+		const every = Math.min(setting("AFORO_RETRY_MS", 5000) || 5000, 6000);
+		const wait = setting("AFORO_WAIT_MS", 20000);
 		// A time, not a number of tries: slow answers do not stretch the wait.
-		const deadline = Date.now() + setting("AFORO_WAIT_MS", 20000);
-		// The same place in the queue every time this call asks; aforo forgets it when it stops.
-		const queue = ["--turno", `${process.pid}-${event.toolCallId}`, "--chat", String(process.pid)];
+		const deadline = Date.now() + wait;
+		// The same place in the queue every time this call asks; one that will not wait takes none.
+		const turn = `${process.pid}-${event.toolCallId}`;
+		const queue = [...(wait > 0 ? ["--turno", turn] : []), "--chat", String(process.pid)];
+		const giveUp = async (answer: Answer | null) => {
+			if (wait > 0 && !answer?.sibling) await ask(["liberar", turn], ""); // a sibling's is gone already
+			return refusal(kind, answer);
+		};
 		for (;;) {
 			const keep = [...held.values()].flatMap(({ approval }) => ["--mantener", approval]);
 			const answer = await ask([kind, "--json", ...keep, ...queue], input, signal, ctx?.cwd);
 			// Recorded even if aborted meanwhile: the end of the call gives it back.
 			if (answer?.approval) held.set(event.toolCallId, { approval: answer.approval, tool });
-			if (signal?.aborted) return refusal(kind, answer);
+			if (signal?.aborted) return giveUp(answer);
 			if (!answer && !warned && ctx?.hasUI) {
 				warned = true;
 				ctx.ui.notify("aforo no responde: las llamadas pasan sin control. Revisa con: aforo estado", "warning");
 			}
 			if (answer?.allowed !== false) return;
 			const left = deadline - Date.now();
-			if (answer.sibling || left <= 0) return refusal(kind, answer);
+			if (answer.sibling || left <= 0) return giveUp(answer);
 			await pause(Math.min(every, left), signal);
-			if (signal?.aborted) return refusal(kind, answer);
+			if (signal?.aborted) return giveUp(answer);
 		}
 	};
 
