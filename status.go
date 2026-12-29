@@ -102,10 +102,10 @@ func status(cfg config, from int) report {
 		result.CeilingProblem = err.Error()
 	}
 	a, h := &result.Agents, &result.Heavy
-	a.Allowed, a.Reason = agentVerdict(s, cfg, a.Running+a.Pending, limit, costMB)
+	a.Allowed, a.Reason, _ = agentVerdict(s, cfg, a.Running+a.Pending, limit, costMB)
 	load := heavyLoadOf(&approvals, readHistory(), r.labelledJobs(jobs), use, now)
 	load.ahead = approvals.Heavy.arrive("", 0, now)
-	h.Allowed, h.Reason, _ = heavyVerdict(s, cfg, load)
+	h.Allowed, h.Reason, _, _ = heavyVerdict(s, cfg, load)
 	return result
 }
 

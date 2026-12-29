@@ -2,7 +2,7 @@
 // Off unless switched on for the chat, its project or everything; while off it starts no process.
 // It fails open: if agent-peace is missing, broken or slow, the call goes through.
 import { spawn } from "node:child_process";
-import { existsSync, readFileSync, realpathSync } from "node:fs";
+import { existsSync, lstatSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 
@@ -32,12 +32,48 @@ function ancestors(): string[] {
 	return keys;
 }
 
+function stateFolder(): string {
+	return join(process.env.XDG_STATE_HOME || join(homedir(), ".local", "state"), "agent-peace");
+}
+
+// Why the program gave no answer; an aborted question is not its failure.
+type Failure = "missing" | "error" | "slow" | "aborted";
+
+// Only this side sees those failures: they are counted in a small file of numbers, which
+// `agent-peace report` reads. Losing a count is fine; failing a call is not.
+function note(failure: Failure) {
+	if (failure === "aborted") return;
+	try {
+		const file = join(stateFolder(), "failures.json");
+		let notes: any;
+		try {
+			const info = lstatSync(file);
+			if (!info.isFile()) return; // reading a pipe would hang the session
+			if (info.size <= 512) notes = JSON.parse(readFileSync(file, "utf8"));
+		} catch {} // none yet, or damaged: start again
+		if (notes?.version > 1) return; // a later version's: left as it is
+		if (notes?.version !== 1) notes = { version: 1, since: new Date().toISOString().slice(0, 10) };
+		notes[failure] = (Number(notes[failure]) || 0) + 1;
+		const temp = `${file}.${process.pid}`;
+		try {
+			writeFileSync(temp, JSON.stringify(notes), { mode: 0o600 });
+			renameSync(temp, file);
+		} catch {
+			rmSync(temp, { force: true });
+		}
+	} catch {}
+}
+
+function failureOf(error: unknown): Failure {
+	const code = (error as { code?: string } | undefined)?.code;
+	return code === "ENOENT" || code === "ENOTDIR" ? "missing" : "error";
+}
+
 // Whether agent-peace is on here: the chat, the folder or everything. It reads one small file (see
 // switches.go); without it, or if it cannot be understood, it is off.
 function isOn(chat: string[], folder?: string): boolean {
 	try {
-		const state = process.env.XDG_STATE_HOME || join(homedir(), ".local", "state");
-		const on = JSON.parse(readFileSync(join(state, "agent-peace", "on.json"), "utf8"));
+		const on = JSON.parse(readFileSync(join(stateFolder(), "on.json"), "utf8"));
 		if (on.all === true) return true;
 		if (on.chats?.some((key: string) => chat.includes(key))) return true;
 		if (!on.projects?.length) return false;
@@ -82,27 +118,27 @@ function program(): string {
 
 type Answer = {
 	allowed?: boolean; running?: number; limit?: number; reason?: string; approval?: string;
-	sibling?: boolean; fixed?: boolean;
+	sibling?: boolean; fixed?: boolean; code?: string;
 };
 
 type Ran = { code: number | null; out: string; errors: string };
 
-// Runs agent-peace and resolves to what it said, or to null if it could not or took too long.
+// Runs agent-peace and resolves to what it said, or to why it said nothing.
 // folder is where the command would run: it learns what it takes in each project.
-function run(args: string[], input: string, limit: number, signal?: AbortSignal, folder?: string): Promise<Ran | null> {
+function run(args: string[], input: string, limit: number, signal?: AbortSignal, folder?: string): Promise<Ran | Failure> {
 	return new Promise((resolve) => {
 		let child: ReturnType<typeof spawn>;
 		try {
 			const cwd = folder && existsSync(folder) ? folder : undefined; // a missing one would fail the spawn
 			child = spawn(program(), args, { cwd, stdio: ["pipe", "pipe", "pipe"] });
-		} catch {
-			resolve(null); // some failures (ENOEXEC, ENOTDIR) throw instead of emitting `error`
+		} catch (error) {
+			resolve(failureOf(error)); // some failures (ENOEXEC, ENOTDIR) throw instead of emitting `error`
 			return;
 		}
 		let out = "";
 		let errors = "";
 		let done = false;
-		const finish = (ran: Ran | null) => {
+		const finish = (ran: Ran | Failure) => {
 			if (done) return;
 			done = true;
 			clearTimeout(timer);
@@ -114,10 +150,10 @@ function run(args: string[], input: string, limit: number, signal?: AbortSignal,
 			child.unref();
 			resolve(ran);
 		};
-		const cancel = () => finish(null);
-		const timer = setTimeout(cancel, limit);
+		const cancel = () => finish("aborted");
+		const timer = setTimeout(() => finish("slow"), limit);
 		signal?.addEventListener("abort", cancel);
-		child.on("error", cancel);
+		child.on("error", (error) => finish(failureOf(error)));
 		child.stdin?.on("error", () => {});
 		child.stdout?.on("data", (chunk) => (out += chunk));
 		child.stderr?.on("data", (chunk) => (errors += chunk));
@@ -129,11 +165,13 @@ function run(args: string[], input: string, limit: number, signal?: AbortSignal,
 // Resolves to null when there is no usable answer.
 async function ask(args: string[], input: string, signal?: AbortSignal, folder?: string): Promise<Answer | null> {
 	const ran = await run(args, input, setting("AGENT_PEACE_TIMEOUT_MS", 3000) || 3000, signal, folder);
+	let answer: Answer | null = null;
 	try {
-		return ran && JSON.parse(ran.out);
-	} catch {
-		return null;
-	}
+		if (typeof ran !== "string") answer = JSON.parse(ran.out);
+	} catch {}
+	// A release says nothing; a question has to be answered.
+	if (args[0] !== "release" && typeof answer?.allowed !== "boolean") note(typeof ran === "string" ? ran : "error");
+	return answer;
 }
 
 function pause(milliseconds: number, signal?: AbortSignal): Promise<void> {
@@ -170,6 +208,7 @@ export default function (pi: any) {
 	// so theirs must be kept alive while a later one waits.
 	const held = new Map<string, { approval: string; tool: string }>();
 	let warned = false; // once per session: every call would repeat it
+	let took: number | undefined; // by the last answer; told with the next question, for the report
 	const chat = ancestors(); // read once: it does not change
 
 	const gate = async (event: any, ctx: any) => {
@@ -196,13 +235,23 @@ export default function (pi: any) {
 		// The same place in the queue every time this call asks; one that will not wait takes none.
 		const turn = `${process.pid}-${event.toolCallId}`;
 		const queue = [...(wait > 0 ? ["--turn", turn] : []), "--chat", String(process.pid)];
+		const began = Date.now();
+		let waited = 0;
+		// What the count is told: how long this call has waited and how long an answer took.
+		const times = () => ["--waited", String(waited), ...(took === undefined ? [] : ["--took", String(took)])];
 		const giveUp = async (answer: Answer | null) => {
-			if (wait > 0 && !answer?.sibling) await ask(["release", turn], ""); // a sibling's is gone already
+			if (wait > 0 && !answer?.sibling) { // a sibling's is gone already, and counted
+				// An aborted call was not refused.
+				const refused = signal?.aborted || !answer?.code ? [] : ["--refused", `${kind}:${answer.code}`, ...times()];
+				await ask(["release", turn, ...refused], "");
+			}
 			return refusal(kind, answer);
 		};
 		for (;;) {
 			const keep = [...held.values()].flatMap(({ approval }) => ["--keep", approval]);
-			const answer = await ask([kind, "--json", ...keep, ...queue], input, signal, ctx?.cwd);
+			const asked = Date.now();
+			const answer = await ask([kind, "--json", ...keep, ...queue, ...times()], input, signal, ctx?.cwd);
+			if (answer) took = Math.max(0, Date.now() - asked);
 			// Recorded even if aborted meanwhile: the end of the call gives it back.
 			if (answer?.approval) held.set(event.toolCallId, { approval: answer.approval, tool });
 			if (signal?.aborted) return giveUp(answer);
@@ -215,6 +264,7 @@ export default function (pi: any) {
 			if (answer.sibling || left <= 0) return giveUp(answer);
 			await pause(Math.min(every, left), signal);
 			if (signal?.aborted) return giveUp(answer);
+			waited = Math.max(1, Date.now() - began);
 			if (!isOn(chat, ctx?.cwd)) { // turned off while waiting
 				await ask(["release", turn], "");
 				return;
@@ -243,19 +293,20 @@ export default function (pi: any) {
 
 	// /agent-peace does the same as the command, for the chat it is typed in.
 	pi.registerCommand?.("agent-peace", {
-		description: "agent-peace: status, on or off [--project|--all], learned",
+		description: "agent-peace: status, on or off [--project|--all], learned, report",
 		handler: async (args: string, ctx: any) => {
 			const words = String(args ?? "").trim().split(/\s+/).filter(Boolean);
 			const verb = words[0] ?? "status";
-			if (!["status", "on", "off", "learned", "help"].includes(verb)) {
-				ctx.ui?.notify(`agent-peace: wrong usage: "${verb}". Use: /agent-peace [status|on|off|learned|help]`, "error");
+			if (!["status", "on", "off", "learned", "report", "help"].includes(verb)) {
+				ctx.ui?.notify(`agent-peace: wrong usage: "${verb}". Use: /agent-peace [status|on|off|learned|report|help]`, "error");
 				return;
 			}
 			const who = ["status", "on", "off"].includes(verb) ? ["--chat", String(process.pid)] : [];
 			// Turning everything on or off waits for systemd.
 			const ran = await run([verb, ...words.slice(1), ...who], "", 150_000, undefined, ctx.cwd);
-			const text = ran && (ran.out + ran.errors).trim();
-			ctx.ui?.notify(text || "agent-peace is not answering", ran?.code === 0 ? "info" : "error");
+			const said = typeof ran === "string" ? undefined : ran;
+			const text = said && (said.out + said.errors).trim();
+			ctx.ui?.notify(text || "agent-peace is not answering", said?.code === 0 ? "info" : "error");
 		},
 	});
 }

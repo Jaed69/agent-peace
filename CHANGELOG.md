@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.2.0 (2026-12-29)
+
+- `agent-peace report` (and `/agent-peace report`) writes one text file to share: the machine, how many calls
+  went through at once, after waiting or not at all, and why, how long answers took and how often the tool
+  failed. Nothing is sent.
+- To feed it, calls of agents are now counted where agent-peace is on: numbers only, in
+  `~/.local/state/agent-peace/`, removed by `uninstall`.
+- After updating, run `agent-peace install` again. Chats that were already open are counted once restarted.
+
 ## 0.1.0 (2026-12-29)
 
 First public release.

@@ -8,7 +8,6 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"runtime/debug"
 	"slices"
 	"strconv"
 	"strings"
@@ -23,6 +22,8 @@ const help = `agent-peace: how much work this machine can take right now.
   agent-peace learned [--all] [--json]
                                   what it has learned about each heavy command of
                                   this folder; with --all, of every project
+  agent-peace report              write ~/agent-peace-report.txt: the machine and how
+                                  the calls of agents went; nothing is sent
   agent-peace install [--dry-run]     install for your user, without root, turned off
   agent-peace uninstall [--dry-run]   turn everything off and leave it all as it was
   agent-peace help                this help
@@ -34,7 +35,11 @@ Used by the extension and the service:
                                   Who waits goes in order. --turn names its place in
                                   the queue, --chat the asking process, --keep the
                                   approvals it still holds.
+                                  --waited MS says an agent's call asks, so that it
+                                  is counted, and --took MS how long an answer took.
   agent-peace release ID          give back an approval that will not be used
+                                  (--refused heavy:CODE|subagent:CODE counts a call
+                                  that gave up)
   agent-peace service [--release] keep the memory ceiling of the agents (run by
                                   systemd); --release gives back the previous limits
                                   (exit 1 if it cannot)
@@ -46,8 +51,10 @@ Optional settings: ~/.config/agent-peace/config.json
 // options accepted by each command.
 var commands = map[string][]string{
 	"status":      {"--json", "--chat"},
-	"subagent":    {"--json", "--keep", "--turn", "--chat"},
-	"heavy":       {"--json", "--keep", "--turn", "--chat"},
+	"subagent":    {"--json", "--keep", "--turn", "--chat", "--waited", "--took"},
+	"heavy":       {"--json", "--keep", "--turn", "--chat", "--waited", "--took"},
+	"release":     {"--refused", "--waited", "--took"}, // after the id
+	"report":      {},
 	"learned":     {"--json", "--all"},
 	"on":          {"--project", "--all", "--chat"},
 	"off":         {"--project", "--all", "--chat"},
@@ -58,12 +65,14 @@ var commands = map[string][]string{
 }
 
 type options struct {
-	flags map[string]bool
-	asker asker
+	flags        map[string]bool
+	asker        asker
+	waited, took int    // milliseconds, for the count; -1 not said
+	refused      string // kind:code of a call that gave up
 }
 
 // takesValue are the options followed by their value.
-var takesValue = []string{"--keep", "--turn", "--chat"}
+var takesValue = []string{"--keep", "--turn", "--chat", "--waited", "--took", "--refused"}
 
 func run(args []string, in io.Reader, out, errOut io.Writer) int {
 	command := "status"
@@ -75,21 +84,17 @@ func run(args []string, in io.Reader, out, errOut io.Writer) int {
 		return 0
 	}
 	if command == "--version" {
-		version := "(unknown)"
-		if info, ok := debug.ReadBuildInfo(); ok && info.Main.Version != "" {
-			version = info.Main.Version // the tag, when built with `go install`
-		}
-		fmt.Fprintln(out, "agent-peace", version)
-		return 0
-	}
-	if command == "release" && len(args) == 1 {
-		if err := release(args[0]); err != nil {
-			fmt.Fprintf(errOut, "agent-peace: %v\n", err) // the approval expires by itself
-		}
+		fmt.Fprintln(out, "agent-peace", version())
 		return 0
 	}
 	accepted, known := commands[command]
-	opts := options{flags: map[string]bool{}}
+	opts := options{flags: map[string]bool{}, waited: -1, took: -1}
+	given, id := args, ""
+	if command == "release" {
+		if known = len(args) > 0 && !strings.HasPrefix(args[0], "-"); known {
+			id, args = args[0], args[1:]
+		}
+	}
 	for i := 0; known && i < len(args); i++ {
 		switch {
 		case !slices.Contains(accepted, args[i]):
@@ -104,6 +109,22 @@ func run(args []string, in io.Reader, out, errOut io.Writer) int {
 		case args[i] == "--turn":
 			i++
 			opts.asker.turn = args[i]
+		case args[i] == "--waited" || args[i] == "--took":
+			ms, err := strconv.Atoi(args[i+1])
+			if known = err == nil && ms >= 0; known {
+				if args[i] == "--waited" {
+					opts.waited = ms
+				} else {
+					opts.took = ms
+				}
+				i++
+			}
+		case args[i] == "--refused":
+			kind, code, _ := strings.Cut(args[i+1], ":")
+			if known = (kind == "heavy" || kind == "subagent") && code != ""; known {
+				i++
+				opts.refused = args[i]
+			}
 		default: // --chat
 			chat, err := strconv.Atoi(args[i+1])
 			if known = err == nil && chat > 0; known {
@@ -114,10 +135,10 @@ func run(args []string, in io.Reader, out, errOut io.Writer) int {
 	}
 	if opts.flags["--project"] && opts.flags["--all"] {
 		known = false
-		args = []string{"--project", "--all"}
+		given = []string{"--project", "--all"}
 	}
 	if !known {
-		fmt.Fprintf(errOut, "agent-peace: wrong usage: %q. See: agent-peace help\n", strings.Join(append([]string{command}, args...), " "))
+		fmt.Fprintf(errOut, "agent-peace: wrong usage: %q. See: agent-peace help\n", strings.Join(append([]string{command}, given...), " "))
 		return 2
 	}
 
@@ -136,9 +157,30 @@ func run(args []string, in io.Reader, out, errOut io.Writer) int {
 		} else {
 			fmt.Fprintln(out, a.text())
 		}
+		// The answer is out before anything is counted.
+		// Only an agent's call says how long it has waited. A refusal is final if
+		// it will not ask again; otherwise `release` says how it ended.
+		final := a.Allowed || a.Sibling || opts.asker.turn == ""
+		if opts.waited >= 0 && final && (a.Heavy == nil || *a.Heavy) {
+			refused := ""
+			if !a.Allowed {
+				refused = codeOf(a.Code) // never counted as let through
+			}
+			count(ending{command == "heavy", refused, a.failed, opts.waited, opts.took})
+		}
 		if !a.Allowed {
 			return 1
 		}
+	case "release":
+		if err := release(id); err != nil {
+			fmt.Fprintf(errOut, "agent-peace: %v\n", err) // the approval expires by itself
+		}
+		if opts.refused != "" {
+			kind, code, _ := strings.Cut(opts.refused, ":")
+			count(ending{kind == "heavy", code, false, max(opts.waited, 0), opts.took})
+		}
+	case "report":
+		return writeReport(out, errOut)
 	case "learned":
 		list := learned(currentProject(), opts.flags["--all"])
 		// A command is about where it runs unless a wider scope is named; the rest is

@@ -19,6 +19,10 @@ type answer struct {
 	Sibling bool `json:"sibling,omitempty"`
 	// Fixed: the limit is the one set in the configuration.
 	Fixed bool `json:"fixed,omitempty"`
+	// Code says why it was refused, in one of the words of the count.
+	Code string `json:"code,omitempty"`
+	// failed: let through because agent-peace could not do its work.
+	failed bool
 }
 
 func (a answer) text() string {
@@ -44,7 +48,7 @@ type asker struct {
 func decide(command string, in io.Reader, who asker, warn io.Writer) (result answer) {
 	defer func() {
 		if problem := recover(); problem != nil {
-			result = answer{Allowed: true, Reason: fmt.Sprintf("agent-peace failed (%v); holding nothing", problem)}
+			result = answer{Allowed: true, failed: true, Reason: fmt.Sprintf("agent-peace failed (%v); holding nothing", problem)}
 		}
 	}()
 	cfg := loadConfig(warn)
@@ -59,7 +63,7 @@ func decide(command string, in io.Reader, who asker, warn io.Writer) (result ans
 	}
 	if err != nil {
 		fmt.Fprintf(warn, "agent-peace: %v\n", err)
-		return answer{Allowed: true, Reason: "agent-peace could not record the approval; holding nothing"}
+		return answer{Allowed: true, failed: true, Reason: "agent-peace could not record the approval; holding nothing"}
 	}
 	return result
 }
@@ -95,23 +99,26 @@ func decideAgent(r *reader, cfg config, who asker) (result answer, err error) {
 		}
 		l.Agent.arrive(who.turn, chat, now)
 		// judge answers as if the caller did not have own of its approvals.
-		judge := func(own int) (bool, string) {
-			allowed, reason := agentVerdict(s, cfg, result.Running-own, limit, costMB)
+		judge := func(own int) (bool, string, string) {
+			allowed, reason, code := agentVerdict(s, cfg, result.Running-own, limit, costMB)
 			// With none running nothing is ever held back.
 			if allowed && chat != 0 && result.Running-own > 0 {
 				mine := maps.Clone(has)
 				mine[chat] -= own
 				if why, yield := yields(chat, limit, mine, l.Agent.Queue); yield {
-					return false, why
+					return false, why, "share"
 				}
 			}
-			return allowed, reason
+			return allowed, reason, code
 		}
-		result.Allowed, result.Reason = judge(0)
+		result.Allowed, result.Reason, result.Code = judge(0)
 		if result.Allowed {
 			result.Approval = l.Agent.grant(now, chat)
 		} else if own := l.Agent.pending(keep); own > 0 {
-			result.Sibling, _ = judge(own)
+			result.Sibling, _, _ = judge(own)
+		}
+		if result.Sibling {
+			result.Code = "sibling"
 		}
 		if result.Allowed || result.Sibling { // neither asks again
 			l.Agent.leave(who.turn)
@@ -148,7 +155,7 @@ func decideHeavy(r *reader, cfg config, command string, who asker) (result answe
 			load := heavyLoadOf(l, history, r.labelledJobs(jobs), use, now)
 			load.next, load.ahead = next, l.Heavy.arrive(who.turn, 0, now)
 			result = answer{Heavy: &heavy, Running: load.running + load.waiting, Limit: heavyMax(s, cfg), Fixed: cfg.HeavySlots > 0}
-			result.Allowed, result.Reason, unmeasured = heavyVerdict(s, cfg, load)
+			result.Allowed, result.Reason, result.Code, unmeasured = heavyVerdict(s, cfg, load)
 			if result.Allowed {
 				result.Approval = l.Heavy.grant(now, 0)
 				l.watch(result.Approval, project, labels, now)
@@ -161,6 +168,9 @@ func decideHeavy(r *reader, cfg config, command string, who asker) (result answe
 				if held := load.running + load.waiting; !result.Sibling {
 					result.Sibling = held >= result.Limit && held-own < result.Limit
 				}
+			}
+			if result.Sibling {
+				result.Code = "sibling"
 			}
 			if result.Allowed || result.Sibling { // neither asks again
 				l.Heavy.leave(who.turn)

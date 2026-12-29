@@ -14,6 +14,7 @@ jobs:
       - uses: actions/setup-go@v5
         with:
           go-version-file: go.mod
+          cache: false # there is no go.sum to key it on
       - uses: actions/setup-node@v4
         with:
           node-version: "22.18"

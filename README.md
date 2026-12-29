@@ -88,6 +88,16 @@ The rules and numbers are in [how it works](docs/how-it-works.md).
 - It never stops your work because of its own failure: if it is missing, broken or slow, the call goes through.
 - No network, no telemetry. It does not store commands or their arguments.
 
+## Report a problem
+
+```sh
+agent-peace report           # or /agent-peace report in a chat
+```
+
+It writes `~/agent-peace-report.txt` and sends nothing. The file has your system, memory and cores, and how
+many calls went through, waited or were refused, and why; no names, commands or folders. Read it, then paste it
+into a [new issue](https://github.com/Jaed69/agent-peace/issues/new?template=report.md). Issues are public.
+
 ## Undo
 
 ```sh

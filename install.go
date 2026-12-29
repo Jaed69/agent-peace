@@ -45,6 +45,7 @@ var (
 type places struct {
 	product
 	binary, unit, record, switches, history, ceiling, agentHome string
+	counted                                                     []string // the files of the count
 }
 
 func locate() places { return locateAs(current) }
@@ -59,6 +60,7 @@ func locateAs(tool product) places {
 		record:   filepath.Join(state, "install.json"),
 		switches: filepath.Join(state, "on.json"),
 		history:  filepath.Join(state, "history.jsonl"),
+		counted:  []string{filepath.Join(state, "counts.json"), filepath.Join(state, "failures.json")},
 		ceiling:  filepath.Join(stateDirOf(tool.name), "ceiling.json"),
 	}
 	switch {
@@ -537,8 +539,10 @@ func removal(p places, record installRecord, out io.Writer) ([][]step, error) {
 	if ours(p.binary, p.isBinary) {
 		last = append(last, remove(p.binary))
 	}
-	if _, err := os.Stat(p.history); err == nil {
-		last = append(last, remove(p.history))
+	for _, path := range append([]string{p.history}, p.counted...) {
+		if _, err := os.Lstat(path); err == nil {
+			last = append(last, remove(path))
+		}
 	}
 	if _, err := os.Stat(p.record); err == nil {
 		last = append(last, step{"remove " + p.record, func() error {

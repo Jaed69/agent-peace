@@ -104,50 +104,53 @@ func agentLimit(s snapshot, cfg config, running, costMB int) int {
 	return min(max(running+fit, 1), agentCap(s, cfg))
 }
 
-func brakes(s snapshot) []string {
-	var found []string
-	add := func(holds bool, format string, values ...any) {
+// code is that of the first one found, for the count.
+func brakes(s snapshot) (code string, found []string) {
+	add := func(holds bool, kind, format string, values ...any) {
 		if holds {
+			if code == "" {
+				code = kind
+			}
 			found = append(found, fmt.Sprintf(format, values...))
 		}
 	}
-	add(s.memoryPSI > memoryBrake, "high memory pressure (%.0f %%)", s.memoryPSI)
-	add(s.ioPSI > ioBrake, "disk saturated (%.0f %%)", s.ioPSI)
-	add(s.cpuPSI > cpuBrake, "CPU saturated (%.0f %%)", s.cpuPSI)
-	add(s.diskSwapMBs > swapBrakeMBs, "writing to disk swap at %.0f MB/s", s.diskSwapMBs)
+	add(s.memoryPSI > memoryBrake, "memory-pressure", "high memory pressure (%.0f %%)", s.memoryPSI)
+	add(s.ioPSI > ioBrake, "disk-pressure", "disk saturated (%.0f %%)", s.ioPSI)
+	add(s.cpuPSI > cpuBrake, "cpu-pressure", "CPU saturated (%.0f %%)", s.cpuPSI)
+	add(s.diskSwapMBs > swapBrakeMBs, "disk-swap", "writing to disk swap at %.0f MB/s", s.diskSwapMBs)
 	if s.temperature != nil {
-		add(*s.temperature >= temperatureBrake, "CPU is hot (%d °C)", *s.temperature)
+		add(*s.temperature >= temperatureBrake, "temperature", "CPU is hot (%d °C)", *s.temperature)
 	}
 	if s.battery != nil {
-		add(s.battery.Discharging && s.battery.Percent < batteryBrake, "low battery (%d %%)", s.battery.Percent)
+		add(s.battery.Discharging && s.battery.Percent < batteryBrake, "battery", "low battery (%d %%)", s.battery.Percent)
 	}
-	return found
+	return code, found
 }
 
-// agentVerdict says whether one more subagent may start, and why. used counts
-// the running ones and the approvals not yet started.
-func agentVerdict(s snapshot, cfg config, used, limit, costMB int) (bool, string) {
+// agentVerdict says whether one more subagent may start, and why; a refusal has
+// a code too. used counts the running ones and the approvals not yet started.
+func agentVerdict(s snapshot, cfg config, used, limit, costMB int) (bool, string, string) {
 	if s.totalMB == 0 {
-		return true, "cannot read memory; holding nothing"
+		return true, "cannot read memory; holding nothing", ""
 	}
 	if used == 0 {
 		// Work must never deadlock: the first one only needs some free memory.
 		if s.availableMB*100 < s.totalMB*neverBelowFree {
-			return false, fmt.Sprintf("almost no free memory (under %d %%)", neverBelowFree)
+			return false, fmt.Sprintf("almost no free memory (under %d %%)", neverBelowFree), "low-memory"
 		}
-		return true, "none is running"
+		return true, "none is running", ""
 	}
-	if found := brakes(s); len(found) > 0 {
-		return false, join(found)
+	if code, found := brakes(s); code != "" {
+		return false, join(found), code
 	}
 	if used < limit {
-		return true, "there is room"
+		return true, "there is room", ""
 	}
 	if limit >= agentCap(s, cfg) {
-		return false, fmt.Sprintf("that is the most for this machine (%d)", limit)
+		return false, fmt.Sprintf("that is the most for this machine (%d)", limit), "max-agents"
 	}
 	return false, fmt.Sprintf("not enough memory: %s effective free, %s reserved, about %s per subagent",
-		gigabytes(s.effectiveMB), gigabytes(s.reserveMB), gigabytes(costMB))
+		gigabytes(s.effectiveMB), gigabytes(s.reserveMB), gigabytes(costMB)), "memory"
 }
 
 // heavyMax is how many heavy commands may run at once: as configured, or else
@@ -169,31 +172,32 @@ type heavyLoad struct {
 	next             *estimate // what the new command took before; nil if unknown
 }
 
-// heavyVerdict says whether one more heavy command may start, and why.
-// unmeasured: every other condition holds, so the jobs have to be measured.
-func heavyVerdict(s snapshot, cfg config, load heavyLoad) (allowed bool, reason string, unmeasured bool) {
+// heavyVerdict says whether one more heavy command may start, and why; a refusal
+// has a code too. unmeasured: every other condition holds, so the jobs have to be
+// measured.
+func heavyVerdict(s snapshot, cfg config, load heavyLoad) (allowed bool, reason, code string, unmeasured bool) {
 	used, limit := load.running+load.waiting, heavyMax(s, cfg)
-	no := func(format string, values ...any) (bool, string, bool) {
-		return false, fmt.Sprintf(format, values...), false
+	no := func(code, format string, values ...any) (bool, string, string, bool) {
+		return false, fmt.Sprintf(format, values...), code, false
 	}
 	switch {
 	case used == 0: // whoever waits: an idle machine never turns work away
-		return true, "there is a turn", false
+		return true, "there is a turn", "", false
 	case load.ahead > 0:
-		return no("%d heavy command(s) ahead in the queue", load.ahead)
+		return no("queue", "%d heavy command(s) ahead in the queue", load.ahead)
 	case cfg.HeavySlots > 0 && used < limit:
-		return true, "there is a turn", false
+		return true, "there is a turn", "", false
 	case cfg.HeavySlots > 0:
-		return no("no free turn: %d heavy command(s) running or about to start, room for %d", used, limit)
+		return no("slots", "no free turn: %d heavy command(s) running or about to start, room for %d", used, limit)
 	case load.waiting > 0:
-		return no("%d approved heavy command(s) not started yet", load.waiting)
+		return no("not-started", "%d approved heavy command(s) not started yet", load.waiting)
 	case load.youngest < settledSeconds:
-		return no("a heavy job is %d s old; what it takes is unknown until %d s", int(load.youngest), settledSeconds)
+		return no("settling", "a heavy job is %d s old; what it takes is unknown until %d s", int(load.youngest), settledSeconds)
 	case load.running >= limit:
-		return no("%d already running, the most for %d cores", load.running, s.cores)
+		return no("max-jobs", "%d already running, the most for %d cores", load.running, s.cores)
 	}
-	if found := brakes(s); len(found) > 0 {
-		return no("%s", join(found))
+	if code, found := brakes(s); code != "" {
+		return no(code, "%s", join(found))
 	}
 	free, need, cores := s.effectiveMB-s.reserveMB-load.coming, minJobMB, 0.0
 	for _, job := range load.use {
@@ -206,10 +210,10 @@ func heavyVerdict(s snapshot, cfg config, load heavyLoad) (allowed bool, reason 
 		need = n.memoryMB
 	}
 	if free < need {
-		return no("memory: %s free above the reserve, another job may take %s", gigabytes(max(free, 0)), gigabytes(need))
+		return no("memory", "memory: %s free above the reserve, another job may take %s", gigabytes(max(free, 0)), gigabytes(need))
 	}
 	if load.use == nil {
-		return false, "the running jobs have to be measured first", true
+		return false, "the running jobs have to be measured first", "", true
 	}
 	more := max(cores, minJobCores)
 	if n := load.next; n != nil && n.thin {
@@ -218,9 +222,9 @@ func heavyVerdict(s snapshot, cfg config, load heavyLoad) (allowed bool, reason 
 		more = n.cores
 	}
 	if cores+more > float64(s.cores) {
-		return no("CPU: the running jobs use %.1f cores, another may take %.1f, there are %d", cores, more, s.cores)
+		return no("cpu", "CPU: the running jobs use %.1f cores, another may take %.1f, there are %d", cores, more, s.cores)
 	}
-	return true, "there is a turn: memory and CPU are left for another", false
+	return true, "there is a turn: memory and CPU are left for another", "", false
 }
 
 // ceilingMB is the MemoryHigh of the agents: the RAM minus the reserve and what

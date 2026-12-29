@@ -1,6 +1,6 @@
 # Status
 
-Version 0.1.0, 2026-12-29.
+Version 0.2.0, 2026-12-29.
 
 ## Checked on a real laptop
 
@@ -30,7 +30,8 @@ With version 0.1.0 itself, installed from GitHub on the same laptop:
 - learning what commands take;
 - `on --all` in its present form;
 - the disk-swap brake;
-- the Docker script.
+- the Docker script;
+- `report` and the count it reads (0.2.0).
 
 ## Measured costs
 

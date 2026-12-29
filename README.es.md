@@ -91,6 +91,17 @@ Las reglas y los números están en [cómo funciona](docs/how-it-works.md) (en i
 - Nunca detiene tu trabajo por un fallo suyo: si falta, está roto o tarda, la llamada pasa.
 - Sin red y sin telemetría. No guarda los comandos ni sus argumentos.
 
+## Reportar un problema
+
+```sh
+agent-peace report           # o /agent-peace report en un chat
+```
+
+Escribe `~/agent-peace-report.txt` y no envía nada. El archivo (en inglés) dice tu sistema, memoria y núcleos,
+cuántas llamadas pasaron, esperaron o fueron rechazadas y por qué; sin nombres, comandos ni carpetas. Léelo y
+pégalo en una [incidencia nueva](https://github.com/Jaed69/agent-peace/issues/new?template=report.md). Las
+incidencias son públicas.
+
 ## Deshacer
 
 ```sh

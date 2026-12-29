@@ -11,6 +11,8 @@ company has audited it.
 | `on` (chat or project) | `~/.local/state/agent-peace/on.json` |
 | `on --all` | also `~/.config/systemd/user/agent-peace.service` (enabled and started), `max_concurrency` in `<agent home>/subagents.json` (the old value is recorded), and `MemoryHigh` and `CPUWeight` of your agents' unit, set with `systemctl --user set-property --runtime`, so a reboot drops them |
 | While it is used | `$XDG_RUNTIME_DIR/agent-peace/`: approvals, the queue, the limits to give back. It lives in memory. |
+| While it is on | `~/.local/state/agent-peace/counts.json` and `failures.json`: how many calls of agents went through, waited or were refused (by a fixed code), how long they took and how often the tool failed. Numbers and days only, under 5 KB, readable only by you |
+| `report` | `~/agent-peace-report.txt`, readable only by you. It replaces only an earlier report. |
 | While on `--all` | `~/.local/state/agent-peace/history.jsonl`: what heavy commands took, at most 500 lines, readable only by you |
 | Docker script (`sudo`) | `/etc/docker/daemon.json` (with a backup) and `/etc/systemd/system/agent_peace_docker.slice` |
 
@@ -20,13 +22,14 @@ back what that version had changed.
 ## What it reads
 
 `/proc` (process names, command lines and memory, to see what is running), `/sys` and cgroup files (memory,
-CPU, temperature, battery), its own files, and `subagents.json`. It never opens credential files such as
+CPU, temperature, battery), its own files, `subagents.json` and, for `report`, `/etc/os-release`. It never opens credential files such as
 `auth.json`. Command lines are read to recognise heavy jobs and are not stored: the history keeps the program
 and subcommand (for example `cargo build`) and a fingerprint of the folder.
 
 ## Network
 
-None. The program imports no networking code and sends nothing anywhere.
+None. The program imports no networking code and sends nothing anywhere. `report` only writes a file; sharing it
+is up to you.
 
 ## What could break
 
@@ -41,8 +44,8 @@ None. The program imports no networking code and sends nothing anywhere.
 ## Removing it
 
 `agent-peace uninstall` turns everything off, gives back `max_concurrency` (unless you changed it since) and
-the unit's limits, and removes the service, the extension, the program, the switch and the history. If a step
+the unit's limits, and removes the service, the extension, the program, the switch, the history and the counts. If a step
 fails, the program and its record stay so that you can run it again.
 
-It leaves your `~/.config/agent-peace/config.json`, the temporary files in the runtime folder, and the copy that
+It leaves your `~/.config/agent-peace/config.json`, any report you made, the temporary files in the runtime folder, and the copy that
 `go install` put in Go's bin folder. It does not undo the Docker script: run it with `--remove`.
