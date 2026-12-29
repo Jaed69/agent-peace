@@ -370,6 +370,9 @@ func uninstall(dryRun bool, out, errOut io.Writer) int {
 	if ours(p.binary, isBinary) {
 		last = append(last, remove(p.binary))
 	}
+	if _, err := os.Stat(historyPath()); err == nil {
+		last = append(last, remove(historyPath()))
+	}
 	if _, err := os.Stat(p.record); err == nil {
 		last = append(last, step{"quitar " + p.record, func() error {
 			err := os.Remove(p.record)

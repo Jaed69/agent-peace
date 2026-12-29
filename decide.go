@@ -5,7 +5,6 @@ package main
 import (
 	"fmt"
 	"io"
-	"math"
 )
 
 type answer struct {
@@ -28,15 +27,6 @@ func (a answer) text() string {
 		return fmt.Sprintf("%s: %s", verdict, a.Reason)
 	}
 	return fmt.Sprintf("%s: %s (van %d, límite %d)", verdict, a.Reason, a.Running, a.Limit)
-}
-
-// youngest is how long the newest of these jobs has been running, in seconds.
-func youngest(jobs []*process, now float64) float64 {
-	age := math.MaxFloat64
-	for _, job := range jobs {
-		age = min(age, now-float64(job.start)/ticksPerSecond)
-	}
-	return age
 }
 
 // decide answers `aforo agente` or `aforo pesado`. It fails open: a problem of
@@ -95,6 +85,13 @@ func decideHeavy(r *reader, cfg config, command string, keep []string) (result a
 	if !heavy {
 		return answer{Allowed: true, Heavy: &heavy, Reason: "no es un comando pesado"}, nil
 	}
+	labels, project, history := heavyLabels(command, cfg.ExtraHeavy, 0), currentProject(), readHistory()
+	var next *estimate
+	if len(labels) > 0 {
+		if e, ok := estimateFor(history, project, labels[0]); ok {
+			next = &e
+		}
+	}
 	// Measuring takes a while, so it is done outside the lock, and only if the
 	// first look says that nothing else is in the way.
 	for use := []jobUse(nil); ; use = r.measureJobs(cfg) {
@@ -106,11 +103,13 @@ func decideHeavy(r *reader, cfg config, command string, keep []string) (result a
 			l.Heavy.keep(keep, now)
 			l.Agent.keep(keep, now)
 			s := measure(r, cfg)
-			load := heavyLoad{len(jobs), len(l.Heavy.Approvals), youngest(jobs, now), use}
+			load := heavyLoadOf(l, history, r.labelledJobs(jobs), use, now)
+			load.next = next
 			result = answer{Heavy: &heavy, Running: load.running + load.waiting, Limit: heavyMax(s, cfg)}
 			result.Allowed, result.Reason, unmeasured = heavyVerdict(s, cfg, load)
 			if result.Allowed {
 				result.Approval = l.Heavy.grant(now)
+				l.watch(result.Approval, project, labels, now)
 			} else if own := l.Heavy.pending(keep); own > 0 {
 				// By cost, nothing else starts until the caller's own approved call has.
 				result.Sibling = cfg.HeavySlots == 0

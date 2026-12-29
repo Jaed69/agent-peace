@@ -248,6 +248,9 @@ type ceiling struct {
 	before   limits // of the unit we changed; kept on file for a restart after a crash
 	lastMB   int    // last value set, 0 to set it again
 	reported bool   // the damaged record, once
+
+	every   time.Duration // how often the watched jobs are measured
+	sampled time.Time
 }
 
 func newCeiling(warn io.Writer) *ceiling {
@@ -346,6 +349,10 @@ func serve(warn io.Writer) {
 	if test, err := time.ParseDuration(os.Getenv("AFORO_INTERVALO")); err == nil && test > 0 {
 		interval = test
 	}
-	loop(events, stop, interval, pressureGap, c.tick)
+	c.every = interval
+	loop(events, stop, interval, pressureGap, func() {
+		c.tick()
+		c.learn()
+	})
 	c.release()
 }

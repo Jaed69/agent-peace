@@ -44,8 +44,9 @@ type book struct {
 }
 
 type ledger struct {
-	Agent book `json:"agent"`
-	Heavy book `json:"heavy"`
+	Agent book      `json:"agent"`
+	Heavy book      `json:"heavy"`
+	Watch []watched `json:"watch,omitempty"` // approved heavy commands being measured
 }
 
 // reconcile drops expired approvals and lets each new process consume one that
@@ -116,6 +117,7 @@ func (b *book) drop(id string, isRunning func(processID) bool) {
 // release is `aforo liberar`: the call that was approved has ended.
 func release(id string) error {
 	return withLedger(func(l *ledger) {
+		l.ended(id, newReader().now())
 		// Only a subagent that never started is given back, so no other was matched to it.
 		l.Agent.drop(id, func(processID) bool { return true })
 		l.Heavy.drop(id, func(job processID) bool {

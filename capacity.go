@@ -158,9 +158,11 @@ func heavyMax(s snapshot, cfg config) int {
 
 // heavyLoad is what already holds a heavy turn.
 type heavyLoad struct {
-	running, waiting int      // jobs, and approvals that nothing has started
-	youngest         float64  // seconds the newest job has been running
-	use              []jobUse // what the jobs take; nil if not measured
+	running, waiting int       // jobs, and approvals that nothing has started
+	youngest         float64   // seconds the newest job of unknown cost has been running
+	use              []jobUse  // what the jobs take; nil if not measured
+	coming           int       // MB that jobs just started are still expected to take
+	next             *estimate // what the new command took before; nil if unknown
 }
 
 // heavyVerdict says whether one more heavy command may start, and why.
@@ -185,10 +187,13 @@ func heavyVerdict(s snapshot, cfg config, load heavyLoad) (allowed bool, reason 
 	if found := brakes(s); len(found) > 0 {
 		return no("%s", join(found))
 	}
-	free, need, cores := s.effectiveMB-s.reserveMB, minJobMB, 0.0
+	free, need, cores := s.effectiveMB-s.reserveMB-load.coming, minJobMB, 0.0
 	for _, job := range load.use {
 		need = max(need, job.MemoryMB*6/5)
 		cores += job.Cores
+	}
+	if load.next != nil {
+		need = load.next.memoryMB
 	}
 	if free < need {
 		return no("memoria: quedan %s libres sobre la reserva y otro trabajo puede pedir %s", gigabytes(max(free, 0)), gigabytes(need))
@@ -196,7 +201,11 @@ func heavyVerdict(s snapshot, cfg config, load heavyLoad) (allowed bool, reason 
 	if load.use == nil {
 		return false, "falta medir lo que gastan los trabajos en marcha", true
 	}
-	if more := max(cores, minJobCores); cores+more > float64(s.cores) {
+	more := max(cores, minJobCores)
+	if load.next != nil {
+		more = load.next.cores
+	}
+	if cores+more > float64(s.cores) {
 		return no("CPU: lo que está en marcha usa %.1f núcleos y otro puede pedir %.1f, pero hay %d", cores, more, s.cores)
 	}
 	return true, "hay turno: queda memoria y CPU para otro", false

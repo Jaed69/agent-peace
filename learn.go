@@ -1,0 +1,352 @@
+package main
+
+// What heavy commands really take. An approved one goes on a watch list in the
+// ledger; while that list is not empty the service measures those jobs, and when
+// one ends it writes one line of history: its short name, a hash of the project
+// folder and what it took. Never the command, its arguments or a path.
+
+import (
+	"bytes"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"fmt"
+	"io"
+	"math"
+	"os"
+	"path/filepath"
+	"regexp"
+	"runtime/debug"
+	"slices"
+	"strings"
+	"time"
+)
+
+const (
+	maxHistory       = 500
+	maxWatched       = 16
+	lastRuns         = 5 // the runs an estimate looks at
+	minEstimateMB    = 512
+	minEstimateCores = 1.0
+)
+
+// watched is an approved heavy command whose job is being measured.
+type watched struct {
+	Approval  string   `json:"approval"`
+	Project   string   `json:"project"`
+	Label     string   `json:"label"`             // of its first heavy command: names the run
+	Waiting   []string `json:"waiting,omitempty"` // heavy commands of the line not seen yet
+	Granted   float64  `json:"granted"`
+	Ended     float64  `json:"ended,omitempty"` // when its call ended
+	processID          // of the job seen now; zero until there is one
+	Began     float64  `json:"began,omitempty"`
+	Seen      float64  `json:"seen,omitempty"`
+	MemoryMB  int      `json:"memory_mb,omitempty"` // highest measured
+	Cores     float64  `json:"cores,omitempty"`     // highest measured
+}
+
+// pastRun is one line of history.
+type pastRun struct {
+	Label    string  `json:"label"`
+	Project  string  `json:"project"`
+	Seconds  int     `json:"seconds"`
+	MemoryMB int     `json:"memory_mb"`
+	Cores    float64 `json:"cores"`
+}
+
+// estimate is what a command is expected to take.
+type estimate struct {
+	memoryMB int
+	cores    float64
+}
+
+// labelled is a running heavy job and its short name.
+type labelled struct {
+	job   processID
+	label string
+}
+
+func projectHash(dir string) string {
+	sum := sha256.Sum256([]byte(dir))
+	return hex.EncodeToString(sum[:6])
+}
+
+// currentProject identifies the folder the question comes from.
+func currentProject() string {
+	dir, err := os.Getwd()
+	if err != nil {
+		return ""
+	}
+	return projectHash(dir)
+}
+
+// heavyLabels are the short names of the heavy commands of a typed line: the
+// names that their processes will have.
+func heavyLabels(text string, extra []*regexp.Regexp, depth int) (labels []string) {
+	for _, words := range splitCommands(text) {
+		if classify(words, extra, true, depth) == notHeavy {
+			continue
+		}
+		if script, ok := shellScript(normalise(words)); ok {
+			labels = append(labels, heavyLabels(script, extra, depth+1)...)
+		} else {
+			labels = append(labels, jobName(words))
+		}
+	}
+	return labels
+}
+
+func (r *reader) labelledJobs(jobs []*process) []labelled {
+	running := make([]labelled, len(jobs))
+	for i, p := range jobs {
+		running[i] = labelled{processID{p.pid, p.start}, jobName(r.argvOf(p.pid))}
+	}
+	return running
+}
+
+// --- the watch list ---
+
+func (l *ledger) watch(approval, project string, labels []string, now float64) {
+	if len(labels) == 0 || project == "" {
+		return
+	}
+	l.Watch = append(l.Watch, watched{Approval: approval, Project: project, Label: labels[0], Waiting: labels, Granted: now})
+	l.Watch = l.Watch[max(0, len(l.Watch)-maxWatched):]
+}
+
+func (l *ledger) ended(approval string, now float64) {
+	for i := range l.Watch {
+		if l.Watch[i].Approval == approval {
+			l.Watch[i].Ended = now
+		}
+	}
+}
+
+// claim gives each entry whose job is not running one that started after it was
+// approved and runs a command of its line that has not been seen: entries with
+// nothing yet go first, then those that may be at their next step.
+func (l *ledger) claim(running []labelled) {
+	taken := map[processID]bool{}
+	for _, w := range l.Watch {
+		taken[w.processID] = true
+	}
+	for _, seenBefore := range []bool{false, true} {
+		for i := range l.Watch {
+			w := &l.Watch[i]
+			if w.Ended > 0 || (w.PID != 0) != seenBefore ||
+				slices.ContainsFunc(running, func(j labelled) bool { return j.job == w.processID }) {
+				continue
+			}
+			for _, j := range running {
+				started := float64(j.job.Start) / ticksPerSecond
+				step := slices.Index(w.Waiting, j.label)
+				if taken[j.job] || started+0.01 < w.Granted || step < 0 {
+					continue
+				}
+				w.processID, taken[j.job] = j.job, true
+				w.Waiting = slices.Delete(slices.Clone(w.Waiting), step, step+1)
+				if w.Began == 0 {
+					w.Began = started
+				}
+				break
+			}
+		}
+	}
+}
+
+// finished takes off the list what is over and returns the runs worth keeping.
+func (l *ledger) finished(alive func(processID) bool, now float64) (runs []pastRun) {
+	l.Watch = slices.DeleteFunc(l.Watch, func(w watched) bool {
+		age := now - w.Granted
+		switch {
+		case age < -1: // left from another boot
+			return true
+		case w.PID == 0: // nothing seen yet
+			return w.Ended > 0 || age > jobSeconds
+		case alive(w.processID) && now-w.Began < jobSeconds:
+			return false
+		}
+		if w.Seen > 0 {
+			end := w.Seen
+			if w.Ended > 0 {
+				end = w.Ended
+			}
+			runs = append(runs, pastRun{w.Label, w.Project, int(math.Round(end - w.Began)), w.MemoryMB, w.Cores})
+		}
+		return true
+	})
+	return runs
+}
+
+// learn measures the jobs on the watch list and writes down those that ended.
+// With an empty list nothing else is read: at rest /proc is never walked.
+func (c *ceiling) learn() {
+	// Not more often under pressure, when ticks come every few seconds.
+	if time.Since(c.sampled) < c.every || len(readLedger().Watch) == 0 {
+		return
+	}
+	c.sampled = time.Now()
+	defer debug.FreeOSMemory() // reading /proc grows the heap: hand it back
+	use := c.r.measureJobs(c.cfg)
+	table := c.r.processes()
+	running := make([]labelled, len(use))
+	for i, u := range use {
+		running[i] = labelled{u.job, u.label}
+	}
+	var runs []pastRun
+	err := withLedger(func(l *ledger) {
+		now := c.r.now()
+		l.claim(running)
+		for i := range l.Watch {
+			w := &l.Watch[i]
+			for _, u := range use {
+				if u.job == w.processID {
+					w.Seen, w.MemoryMB, w.Cores = now, max(w.MemoryMB, u.MemoryMB), max(w.Cores, u.Cores)
+				}
+			}
+		}
+		runs = l.finished(func(id processID) bool {
+			p := table[id.PID]
+			return p != nil && p.start == id.Start
+		}, now)
+	})
+	if err == nil && len(runs) > 0 {
+		err = appendHistory(runs)
+	}
+	if err != nil {
+		fmt.Fprintf(c.warn, "aforo: no pude anotar lo aprendido: %v\n", err)
+	}
+}
+
+// --- history ---
+
+func historyPath() string {
+	return filepath.Join(xdgDir("XDG_STATE_HOME", ".local/state"), "aforo/history.jsonl")
+}
+
+// readHistory is empty if there is no history or it is damaged: it starts again.
+func readHistory() (runs []pastRun) {
+	data, err := os.ReadFile(historyPath())
+	if err != nil {
+		return nil
+	}
+	for _, line := range bytes.Split(bytes.TrimSpace(data), []byte("\n")) {
+		var r pastRun
+		if json.Unmarshal(line, &r) != nil || r.Label == "" || r.Project == "" {
+			return nil
+		}
+		runs = append(runs, r)
+	}
+	return runs
+}
+
+// appendHistory is only called by the service, once for each job that ends.
+func appendHistory(runs []pastRun) error {
+	all := append(readHistory(), runs...)
+	var lines bytes.Buffer
+	encoder := json.NewEncoder(&lines)
+	for _, r := range all[max(0, len(all)-maxHistory):] {
+		if err := encoder.Encode(r); err != nil {
+			return err
+		}
+	}
+	if err := os.MkdirAll(filepath.Dir(historyPath()), 0o700); err != nil {
+		return err
+	}
+	return writeAtomic(historyPath(), lines.Bytes(), 0o600)
+}
+
+// estimateFor is the highest of the last runs of this command in this folder,
+// plus 20 %.
+func estimateFor(history []pastRun, project, label string) (estimate, bool) {
+	var e estimate
+	found := 0
+	for i := len(history) - 1; i >= 0 && found < lastRuns; i-- {
+		if r := history[i]; r.Project == project && r.Label == label {
+			found++
+			e.memoryMB, e.cores = max(e.memoryMB, r.MemoryMB), max(e.cores, r.Cores)
+		}
+	}
+	e.memoryMB = max(e.memoryMB*6/5, minEstimateMB)
+	e.cores = max(math.Round(e.cores*12)/10, minEstimateCores)
+	return e, found > 0
+}
+
+// --- using it ---
+
+// heavyLoadOf says what is holding heavy turns. A job that has just started
+// counts as what the same command took before, if that is known.
+func heavyLoadOf(l *ledger, history []pastRun, running []labelled, use []jobUse, now float64) heavyLoad {
+	l.claim(running)
+	load := heavyLoad{running: len(running), waiting: len(l.Heavy.Approvals), youngest: math.MaxFloat64}
+	young := map[processID]estimate{}
+	for _, j := range running {
+		age := now - float64(j.job.Start)/ticksPerSecond
+		if age >= settledSeconds {
+			continue
+		}
+		i := slices.IndexFunc(l.Watch, func(w watched) bool { return w.processID == j.job })
+		if i >= 0 {
+			if e, ok := estimateFor(history, l.Watch[i].Project, l.Watch[i].Label); ok {
+				young[j.job] = e
+				continue
+			}
+		}
+		load.youngest = min(load.youngest, age)
+	}
+	if use != nil {
+		load.use = slices.Clone(use)
+		for i, u := range load.use {
+			if e, ok := young[u.job]; ok {
+				load.coming += max(0, e.memoryMB-u.MemoryMB)
+				load.use[i].MemoryMB, load.use[i].Cores = max(u.MemoryMB, e.memoryMB), max(u.Cores, e.cores)
+			}
+		}
+	}
+	return load
+}
+
+// --- `aforo aprendido` ---
+
+type known struct {
+	Label         string  `json:"label"`
+	Project       string  `json:"project"`
+	Runs          int     `json:"runs"`
+	LastSeconds   int     `json:"last_seconds"`
+	EstimateMB    int     `json:"estimate_mb"`
+	EstimateCores float64 `json:"estimate_cores"`
+}
+
+func learned() []known {
+	history := readHistory()
+	list := []known{}
+	for _, r := range history {
+		i := slices.IndexFunc(list, func(k known) bool { return k.Label == r.Label && k.Project == r.Project })
+		if i < 0 {
+			e, _ := estimateFor(history, r.Project, r.Label)
+			list = append(list, known{Label: r.Label, Project: r.Project, EstimateMB: e.memoryMB, EstimateCores: e.cores})
+			i = len(list) - 1
+		}
+		list[i].Runs++
+		list[i].LastSeconds = r.Seconds
+	}
+	slices.SortFunc(list, func(a, b known) int { return strings.Compare(a.Label+" "+a.Project, b.Label+" "+b.Project) })
+	return list
+}
+
+func printLearned(out io.Writer, list []known) {
+	if len(list) == 0 {
+		fmt.Fprintln(out, "aforo todavía no ha aprendido nada: aprende de los comandos pesados que aprueba, con el servicio en marcha.")
+		return
+	}
+	here := currentProject()
+	fmt.Fprintln(out, "aforo: lo que calcula para cada comando pesado (el proyecto es una huella de su carpeta)")
+	for _, k := range list {
+		project := k.Project
+		if project == here {
+			project += " (esta carpeta)"
+		}
+		fmt.Fprintf(out, "  %s · proyecto %s: %s y %.1f núcleos (%d ejecuciones, la última %d s)\n",
+			k.Label, project, gigabytes(k.EstimateMB), k.EstimateCores, k.Runs, k.LastSeconds)
+	}
+}

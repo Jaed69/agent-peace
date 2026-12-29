@@ -46,11 +46,13 @@ function program(): string {
 type Answer = { allowed?: boolean; running?: number; limit?: number; reason?: string; approval?: string; sibling?: boolean };
 
 // Resolves to null when there is no usable answer.
-function ask(args: string[], input: string, signal?: AbortSignal): Promise<Answer | null> {
+// folder is where the command would run: aforo learns what it takes in each project.
+function ask(args: string[], input: string, signal?: AbortSignal, folder?: string): Promise<Answer | null> {
 	return new Promise((resolve) => {
 		let child: ReturnType<typeof spawn>;
 		try {
-			child = spawn(program(), args, { stdio: ["pipe", "pipe", "ignore"] });
+			const cwd = folder && existsSync(folder) ? folder : undefined; // a missing one would fail the spawn
+			child = spawn(program(), args, { cwd, stdio: ["pipe", "pipe", "ignore"] });
 		} catch {
 			resolve(null); // some failures (ENOEXEC, ENOTDIR) throw instead of emitting `error`
 			return;
@@ -139,7 +141,7 @@ export default function (pi: any) {
 		const deadline = Date.now() + setting("AFORO_WAIT_MS", 20000);
 		for (;;) {
 			const keep = [...held.values()].flatMap(({ approval }) => ["--mantener", approval]);
-			const answer = await ask([kind, "--json", ...keep], input, signal);
+			const answer = await ask([kind, "--json", ...keep], input, signal, ctx?.cwd);
 			// Recorded even if aborted meanwhile: the end of the call gives it back.
 			if (answer?.approval) held.set(event.toolCallId, { approval: answer.approval, tool });
 			if (signal?.aborted) return refusal(kind, answer);

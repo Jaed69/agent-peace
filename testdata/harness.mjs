@@ -43,7 +43,7 @@ for (const step of steps) {
 	const result = await emit(
 		"tool_call",
 		{ toolName: step.tool, toolCallId: step.id ?? "call", input: step.input ?? {} },
-		{ signal: controller.signal, hasUI: true, ui },
+		{ signal: controller.signal, hasUI: true, ui, cwd: step.cwd },
 	);
 	clearTimeout(abort);
 	results.push({ result, ms: Date.now() - started });

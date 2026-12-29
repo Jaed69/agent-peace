@@ -17,6 +17,7 @@ const help = `aforo: cuánto trabajo aguanta esta máquina ahora mismo.
                             gasta cada comando pesado en marcha
   aforo agente [--json]     ¿puede empezar otro subagente? (si dice sí, aparta el cupo)
   aforo pesado [--json]     ¿puede empezar este comando? (la orden va por la entrada estándar)
+  aforo aprendido [--json]  lo que ha aprendido que gasta cada comando pesado
   aforo liberar ID          devuelve un permiso que ya no se usa (lo hace la extensión)
   aforo servicio [--soltar] ajusta el techo de memoria de los agentes (lo corre systemd);
                             --soltar devuelve los límites anteriores (sale con 1 si no puede)
@@ -33,6 +34,7 @@ var commands = map[string][]string{
 	"estado":      {"--json"},
 	"agente":      {"--json", "--mantener"},
 	"pesado":      {"--json", "--mantener"},
+	"aprendido":   {"--json"},
 	"servicio":    {"--soltar"},
 	"instalar":    {"--dry-run"},
 	"desinstalar": {"--dry-run"},
@@ -96,6 +98,12 @@ func run(args []string, in io.Reader, out, errOut io.Writer) int {
 		}
 		if !a.Allowed {
 			return 1
+		}
+	case "aprendido":
+		if opts.flags["--json"] {
+			printJSON(out, learned())
+		} else {
+			printLearned(out, learned())
 		}
 	case "servicio":
 		if opts.flags["--soltar"] {

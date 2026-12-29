@@ -19,6 +19,9 @@ type jobUse struct {
 	Name     string  `json:"name"` // program and subcommand, never its arguments
 	MemoryMB int     `json:"memory_mb"`
 	Cores    float64 `json:"cores"`
+
+	job   processID
+	label string // Name without where it runs
 }
 
 // footprint is where a job runs: process trees and container cgroups.
@@ -190,7 +193,8 @@ func (r *reader) measureJobs(cfg config) []jobUse {
 	readings := map[string]cgroupCPU{}
 	children := before.children()
 	for i, job := range jobs {
-		use[i].Name = jobName(r.argvOf(job.pid))
+		use[i].job, use[i].label = processID{job.pid, job.start}, jobName(r.argvOf(job.pid))
+		use[i].Name = use[i].label
 		if slices.Contains(groups.contained, job) {
 			use[i].Name += " (contenedor)"
 		}

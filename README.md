@@ -73,6 +73,18 @@ procesos; la de un contenedor, la de su cgroup. `aforo` muestra, por cada trabaj
 corto (sin argumentos), memoria y núcleos. Con `heavy_slots` en la configuración vuelve el cupo fijo:
 ese número a la vez, sin mirar el costo.
 
+### Lo que aprende
+
+No hay que lanzar nada de forma especial. Mientras corren comandos pesados aprobados, el servicio los
+mide cada 30 s, y al terminar cada uno anota una línea: nombre corto (`cargo test`, `npm run build`),
+una huella de la carpeta del proyecto, cuánto duró, su pico de memoria y los núcleos. Nunca la orden,
+sus argumentos ni rutas. Guarda 500 líneas como mucho en `~/.local/state/aforo/history.jsonl`.
+
+Para el mismo comando en el mismo proyecto calcula lo más alto de las últimas 5 veces más un 20 %
+(nunca menos de 0,5 GB y 1 núcleo) y usa eso en los puntos 3 y 4. Un trabajo conocido que acaba de
+empezar cuenta como lo que se calcula que gastará, sin esperar 10 s. `aforo aprendido` lo lista.
+Un comando que dura menos de 30 s puede no medirse nunca: sigue la regla de arriba.
+
 Si el agente no puede empezar algo, la extensión reintenta durante 20 s (`AFORO_WAIT_MS`, en ms; con
 0 no espera) y luego lo rechaza con el motivo. Si lo único que estorba es otra llamada del mismo mensaje, lo rechaza al instante y pide
 lanzarlas una tras otra. Al terminar un comando pesado, su turno queda libre en el acto.

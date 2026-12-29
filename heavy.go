@@ -430,19 +430,8 @@ func classify(words []string, extra []*regexp.Regexp, followShells bool, depth i
 		return notHeavy
 	}
 	if slices.Contains(shellNames, name) || name == "eval" {
-		if !followShells {
-			return notHeavy
-		}
-		if name == "eval" {
-			return classifyText(strings.Join(args, " "), extra, depth+1)
-		}
-		// Only `-c "text"` is looked into; a script file is not read.
-		for i, arg := range args {
-			if strings.HasPrefix(arg, "-") && !strings.HasPrefix(arg, "--") && strings.Contains(arg, "c") {
-				if script := skipOptions(args[i+1:], ""); len(script) > 0 {
-					return classifyText(script[0], extra, depth+1)
-				}
-			}
+		if script, ok := shellScript(words); ok && followShells {
+			return classifyText(script, extra, depth+1)
 		}
 		return notHeavy
 	}
@@ -471,6 +460,29 @@ func classify(words []string, extra []*regexp.Regexp, followShells bool, depth i
 		}
 	}
 	return notHeavy
+}
+
+// shellScript is the text a shell command runs: `eval` or `-c "text"`. A script
+// file is not read.
+func shellScript(words []string) (string, bool) {
+	if len(words) == 0 {
+		return "", false
+	}
+	name, args := words[0], words[1:]
+	if name == "eval" {
+		return strings.Join(args, " "), true
+	}
+	if !slices.Contains(shellNames, name) {
+		return "", false
+	}
+	for i, arg := range args {
+		if strings.HasPrefix(arg, "-") && !strings.HasPrefix(arg, "--") && strings.Contains(arg, "c") {
+			if script := skipOptions(args[i+1:], ""); len(script) > 0 {
+				return script[0], true
+			}
+		}
+	}
+	return "", false
 }
 
 // asksForHelp: the program only prints how to use it.
