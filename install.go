@@ -241,7 +241,13 @@ func install(dryRun bool, out, errOut io.Writer) int {
 	if problems == nil && on.Todos { // the new program and settings take over
 		keep, change, problems = sharedSteps(p, loadConfig(errOut), record)
 	} else if problems == nil {
+		// An older version turned everything on without the switch: it is given back.
 		keep = put(p.record, record.encode(), 0o600)
+		change, problems = sharedUndo(p, record, out)
+		if len(record.Settings) > 0 {
+			record.Settings = map[string]previous{}
+			change = append(change, put(p.record, record.encode(), 0o600))
+		}
 	}
 	if problems != nil {
 		fmt.Fprintf(errOut, "aforo: no instalé nada.\n%v\n", problems)

@@ -87,6 +87,34 @@ func TestInstallingTurnsNothingOn(t *testing.T) {
 	}
 }
 
+// The first versions turned everything on when installed, and had no switch file.
+func TestInstallingOverAnOldVersionTurnsItOff(t *testing.T) {
+	it := newInstallTest(t)
+	it.writeFile(it.settings(), subagentsJSON, 0o600)
+	it.ok("instalar")
+	it.ok("activar", "--todos")
+	if err := os.Remove(filepath.Join(it.home, ".local/state/aforo/on.json")); err != nil {
+		t.Fatal(err)
+	}
+	it.script("systemctl", "exit 1\n")
+	if r := it.aforo("instalar"); r.code == 0 || strings.Contains(r.out, "Está apagado") {
+		t.Errorf("says it is off although it could not stop the service: %+v", r)
+	}
+	it.script("systemctl", `echo "$@" >> "`+it.log+`"`+"\n")
+	it.ok("instalar")
+	if it.read(it.settings()) != subagentsJSON || it.exists(".config/systemd/user/aforo.service") ||
+		!strings.Contains(it.read(it.log), "disable --now aforo.service") {
+		t.Errorf("still on: %s", it.snapshot())
+	}
+	// And the original value is not kept as if it still had to be given back.
+	it.writeFile(it.settings(), "{\n  \"max_concurrency\": 5\n}\n", 0o600)
+	it.ok("instalar")
+	it.ok("desinstalar")
+	if got := it.read(it.settings()); !strings.Contains(got, "5") {
+		t.Errorf("%q", got)
+	}
+}
+
 func TestActivarNeedsAnInstall(t *testing.T) {
 	s := newSandbox(t)
 	s.inChat(100, 500)
