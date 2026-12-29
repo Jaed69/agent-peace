@@ -176,6 +176,7 @@ func run(args []string, in io.Reader, out, errOut io.Writer) int {
 			fmt.Fprintf(errOut, "agent-peace: %v\n", err) // the approval expires by itself
 		}
 		if opts.refused != "" {
+			fmt.Fprintln(out, "{}") // the place is free: nobody waits for the count
 			kind, code, _ := strings.Cut(opts.refused, ":")
 			count(ending{kind == "heavy", code, false, max(opts.waited, 0), opts.took})
 		}

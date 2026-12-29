@@ -125,7 +125,11 @@ type Ran = { code: number | null; out: string; errors: string };
 
 // Runs agent-peace and resolves to what it said, or to why it said nothing.
 // folder is where the command would run: it learns what it takes in each project.
-function run(args: string[], input: string, limit: number, signal?: AbortSignal, folder?: string): Promise<Ran | Failure> {
+// With isAnswer, it resolves as soon as the output is one: the program may still be writing the
+// count, on a disk that may be saturated, and that must not hold the call.
+function run(
+	args: string[], input: string, limit: number, signal?: AbortSignal, folder?: string, isAnswer?: (out: string) => boolean,
+): Promise<Ran | Failure> {
 	return new Promise((resolve) => {
 		let child: ReturnType<typeof spawn>;
 		try {
@@ -138,37 +142,51 @@ function run(args: string[], input: string, limit: number, signal?: AbortSignal,
 		let out = "";
 		let errors = "";
 		let done = false;
+		const tell = (ran: Ran | Failure) => {
+			signal?.removeEventListener("abort", cancel);
+			resolve(ran); // only the first one counts
+		};
 		const finish = (ran: Ran | Failure) => {
 			if (done) return;
 			done = true;
 			clearTimeout(timer);
-			signal?.removeEventListener("abort", cancel);
 			child.kill("SIGKILL");
 			child.stdin?.destroy();
 			child.stdout?.destroy();
 			child.stderr?.destroy();
 			child.unref();
-			resolve(ran);
+			tell(ran);
 		};
 		const cancel = () => finish("aborted");
 		const timer = setTimeout(() => finish("slow"), limit);
 		signal?.addEventListener("abort", cancel);
 		child.on("error", (error) => finish(failureOf(error)));
 		child.stdin?.on("error", () => {});
-		child.stdout?.on("data", (chunk) => (out += chunk));
+		child.stdout?.on("data", (chunk) => {
+			out += chunk;
+			if (!isAnswer?.(out)) return;
+			timer.unref(); // it still ends a program that hangs
+			tell({ code: null, out, errors });
+		});
 		child.stderr?.on("data", (chunk) => (errors += chunk));
 		child.on("close", (code) => finish({ code, out, errors }));
 		child.stdin?.end(input);
 	});
 }
 
+function parsed(out: string): Answer | null {
+	try {
+		return JSON.parse(out);
+	} catch {
+		return null;
+	}
+}
+
 // Resolves to null when there is no usable answer.
 async function ask(args: string[], input: string, signal?: AbortSignal, folder?: string): Promise<Answer | null> {
-	const ran = await run(args, input, setting("AGENT_PEACE_TIMEOUT_MS", 3000) || 3000, signal, folder);
-	let answer: Answer | null = null;
-	try {
-		if (typeof ran !== "string") answer = JSON.parse(ran.out);
-	} catch {}
+	const ran = await run(args, input, setting("AGENT_PEACE_TIMEOUT_MS", 3000) || 3000, signal, folder,
+		(out) => out.endsWith("\n") && parsed(out) !== null);
+	const answer = typeof ran === "string" ? null : parsed(ran.out);
 	// A release says nothing; a question has to be answered.
 	if (args[0] !== "release" && typeof answer?.allowed !== "boolean") note(typeof ran === "string" ? ran : "error");
 	return answer;

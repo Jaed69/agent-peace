@@ -128,7 +128,8 @@ func readNumbers[T any](path string) (numbers T, newer bool, err error) {
 }
 
 // count adds one call. Whatever fails, a count is lost and nothing else: it says
-// nothing, and it waits for others only for a moment.
+// nothing, and it waits for others about a second at most. The answer is out
+// by then, and the extension does not wait for this.
 func count(o ending) {
 	path := countsPath()
 	// The folder is there wherever agent-peace is on; it is not made here.
@@ -142,7 +143,7 @@ func count(o ending) {
 		if err == nil {
 			break
 		}
-		if !errors.Is(err, syscall.EWOULDBLOCK) || tries == 50 {
+		if !errors.Is(err, syscall.EWOULDBLOCK) || tries == 1000 {
 			return
 		}
 		time.Sleep(time.Millisecond)

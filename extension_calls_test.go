@@ -130,7 +130,7 @@ func TestReleaseStartsNothingForLightCallsAndSurvivesFailure(t *testing.T) {
 	}
 	// The program disappears between the question and the release.
 	e = newExtensionTest(t, yes)
-	e.env["AGENT_PEACE_BIN"] = e.script("once", "cat >/dev/null\necho '"+yes+"'\nrm \"$0\"\n")
+	e.env["AGENT_PEACE_BIN"] = e.script("once", "cat >/dev/null\nrm \"$0\"\necho '"+yes+"'\n")
 	if got := e.play(toolCall("a", "bash", "cargo build"), act{"end": "a"}, toolCall("b", "bash", "cargo build")); got[1].Result != nil {
 		t.Errorf("%+v", got)
 	}

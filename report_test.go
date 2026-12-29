@@ -316,7 +316,7 @@ func TestCallsAtOnceKeepTheCountWhole(t *testing.T) {
 		go func() {
 			defer wait.Done()
 			cmd := s.command("", "release", fmt.Sprint(i), "--refused", "heavy:memory")
-			if out, err := cmd.CombinedOutput(); err != nil || len(out) != 0 {
+			if out, err := cmd.CombinedOutput(); err != nil || string(out) != "{}\n" {
 				t.Errorf("%v %s", err, out)
 			}
 		}()
@@ -343,6 +343,38 @@ func TestAHeldCountDoesNotHoldACall(t *testing.T) {
 	}
 	if _, err := os.Stat(s.stateFile("counts.json")); err == nil {
 		t.Error("written while held")
+	}
+}
+
+// The disk may be saturated when the count is written: the program then hangs
+// after it has answered. The answer counts, and nobody waits for the rest.
+func TestACallDoesNotWaitForTheCount(t *testing.T) {
+	const refused = `{"allowed":false,"running":3,"limit":3,"reason":"not enough memory","code":"memory"}`
+	for name, c := range map[string]struct{ wait, answer string }{
+		"refused at once": {"0", refused}, "refused after waiting": {"50", refused}, "let through": {"0", yes},
+	} {
+		e := newExtensionTest(t, yes)
+		e.env["AGENT_PEACE_WAIT_MS"], e.env["AGENT_PEACE_TIMEOUT_MS"] = c.wait, "1500"
+		e.env["AGENT_PEACE_BIN"] = e.script("stalled", `cat >/dev/null
+printf '%s\n' "$*" >> "`+e.log+`"
+if [ "$1" = release ]; then echo '{}'; else echo '`+c.answer+`'; fi
+exec sleep 5
+`)
+		got := e.play(toolCall("a", "bash", "cargo build"), act{"end": "a"})
+		if (got[0].Result == nil) != (c.answer == yes) || got[0].Ms > 1200 {
+			t.Errorf("%s: %+v", name, got)
+		}
+		if _, err := os.Stat(e.stateFile("failures.json")); err == nil {
+			t.Errorf("%s: noted as a failure", name)
+		}
+		if calls := e.asked(); c.answer == yes && !strings.HasPrefix(calls[len(calls)-1], "release a1") {
+			t.Errorf("%s: the approval was lost: %q", name, calls)
+		}
+	}
+	// The real program says when the place is free, before it counts.
+	s := newSandbox(t)
+	if out := s.cli("release", "t", "--refused", "heavy:memory").out; out != "{}\n" {
+		t.Errorf("%q", out)
 	}
 }
 
@@ -501,7 +533,7 @@ func TestAnExtensionCallIsOneOutcome(t *testing.T) {
 	self := e.env["AGENT_PEACE_BIN"]
 	free := filepath.Join(e.tmp, "meminfo")
 	e.writeFile(free, fmt.Sprintf("MemTotal: %d kB\nMemAvailable: %d kB\n", m.totalKB, m.totalKB/2), 0o644)
-	e.env["AGENT_PEACE_BIN"] = e.script("frees", fmt.Sprintf("%q \"$@\"\ncode=$?\ncp %q %q\nexit $code\n",
+	e.env["AGENT_PEACE_BIN"] = e.script("frees", fmt.Sprintf("answer=$(%q \"$@\")\ncp %q %q\necho \"$answer\"\n",
 		self, free, filepath.Join(e.root, "proc/meminfo")))
 	e.env["AGENT_PEACE_WAIT_MS"] = "20000"
 	if got := e.play(spawn); got[0].Result != nil {
