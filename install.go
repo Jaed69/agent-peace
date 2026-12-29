@@ -277,7 +277,7 @@ func uninstall(dryRun bool, out, errOut io.Writer) int {
 	}
 	// The settings go first: if one cannot be read or written, nothing else is
 	// removed and `desinstalar` can be run again once it is fixed.
-	var settings, steps, last []step
+	var settings, steps, stop, last []step
 	var problems error
 	for path, before := range record.Settings {
 		restored, err := restore(path, before, out)
@@ -289,7 +289,9 @@ func uninstall(dryRun bool, out, errOut io.Writer) int {
 		return 1
 	}
 	if ours(p.unit, isUnit) {
-		steps = append(steps, systemctl("disable", "--now", "aforo.service"),
+		// The unit file stays until the service is stopped: a retry looks for it.
+		stop = append(stop, systemctl("disable", "--now", "aforo.service"))
+		last = append(last,
 			step{"soltar el techo de memoria de los agentes", func() error { releaseCeiling(errOut); return nil }},
 			remove(p.unit), systemctl("daemon-reload"))
 	}
@@ -312,11 +314,11 @@ func uninstall(dryRun bool, out, errOut io.Writer) int {
 			return err
 		}})
 	}
-	if len(settings)+len(steps)+len(last) == 0 {
+	if len(settings)+len(steps)+len(stop)+len(last) == 0 {
 		fmt.Fprintln(out, "No había nada de aforo que quitar.")
 	}
 	// The program and its record stay while anything else is left to undo.
-	for _, group := range [][]step{settings, steps, last} {
+	for _, group := range [][]step{settings, steps, stop, last} {
 		if code := carryOut(group, dryRun, out, errOut); code != 0 {
 			fmt.Fprintln(errOut, "aforo: no terminé. Corrige lo de arriba y vuelve a correr: aforo desinstalar")
 			return code

@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"slices"
@@ -27,9 +28,16 @@ type processID struct {
 	Start int64 `json:"start"`
 }
 
+// use is a process with the approval it was matched to. The match is a guess (the
+// oldest approval), so the approval is kept until its own call ends or it expires.
+type use struct {
+	processID
+	Approval approval `json:"approval"` // empty once given back
+}
+
 type book struct {
-	Approvals []approval  `json:"approvals"`
-	Consumed  []processID `json:"consumed"` // processes that already used one
+	Approvals []approval `json:"approvals"`
+	Consumed  []use      `json:"consumed"` // processes that already used one
 }
 
 type ledger struct {
@@ -49,14 +57,20 @@ func (b *book) reconcile(running []*process, now float64) {
 	b.Consumed = nil
 	for _, p := range running {
 		id := processID{p.pid, p.start}
-		if slices.Contains(used, id) {
-			b.Consumed = append(b.Consumed, id)
+		if i := slices.IndexFunc(used, func(u use) bool { return u.processID == id }); i >= 0 {
+			b.Consumed = append(b.Consumed, used[i])
+			used = slices.Delete(used, i, i+1)
 			continue
 		}
 		started := float64(p.start)/ticksPerSecond + 0.01
 		if i := slices.IndexFunc(b.Approvals, func(a approval) bool { return a.Granted <= started }); i >= 0 {
+			b.Consumed = append(b.Consumed, use{id, b.Approvals[i]})
 			b.Approvals = slices.Delete(b.Approvals, i, i+1)
-			b.Consumed = append(b.Consumed, id)
+		}
+	}
+	for _, u := range used { // ended, but its approval may turn out to be another call's
+		if u.Approval.Expires > now {
+			b.Consumed = append(b.Consumed, u)
 		}
 	}
 }
@@ -72,16 +86,41 @@ func (b *book) pending(ids []string) int {
 	return count
 }
 
-// drop gives an approval back; one already used or expired is not there.
-func (b *book) drop(id string) {
-	b.Approvals = slices.DeleteFunc(b.Approvals, func(a approval) bool { return a.ID == id })
+// drop gives an approval back. If it was still unused although its call has ended,
+// a process that has ended too may have been matched to the approval of another
+// call: that one is pending again. isRunning is only called when it matters.
+func (b *book) drop(id string, isRunning func(processID) bool) {
+	for i := range b.Consumed {
+		if b.Consumed[i].Approval.ID == id {
+			b.Consumed[i].Approval = approval{}
+			return
+		}
+	}
+	i := slices.IndexFunc(b.Approvals, func(a approval) bool { return a.ID == id })
+	if i < 0 {
+		return
+	}
+	b.Approvals = slices.Delete(b.Approvals, i, i+1)
+	for i := range b.Consumed {
+		if u := &b.Consumed[i]; u.Approval.ID != "" && !isRunning(u.processID) {
+			b.Approvals = append(b.Approvals, u.Approval)
+			u.Approval = approval{}
+			return
+		}
+	}
 }
 
 // release is `aforo liberar`: the call that was approved has ended.
 func release(id string) error {
 	return withLedger(func(l *ledger) {
-		l.Agent.drop(id)
-		l.Heavy.drop(id)
+		// Only a subagent that never started is given back, so no other was matched to it.
+		l.Agent.drop(id, func(processID) bool { return true })
+		l.Heavy.drop(id, func(job processID) bool {
+			r := newReader()
+			return slices.ContainsFunc(r.heavyJobs(r.processes(), loadConfig(io.Discard)), func(p *process) bool {
+				return p.pid == job.PID && p.start == job.Start
+			})
+		})
 	})
 }
 

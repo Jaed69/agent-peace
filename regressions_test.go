@@ -5,6 +5,7 @@ package main
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -101,5 +102,82 @@ func TestJSONWithoutCommand(t *testing.T) {
 	s.idle(16*gb, 16)
 	if r := s.aforo("--json"); r.code != 0 {
 		t.Errorf("%+v", r)
+	}
+}
+
+// S13: a retry must still stop the service when systemctl failed the first time.
+func TestUninstallRetryStillDisablesTheService(t *testing.T) {
+	it := newInstallTest(t)
+	it.ok("instalar")
+	it.script("systemctl", "echo 'Failed to connect to bus' >&2\nexit 1\n")
+	if r := it.aforo("desinstalar"); r.code == 0 {
+		t.Fatalf("%+v", r)
+	}
+	it.script("systemctl", `echo "$@" >> "`+it.log+`"`+"\n")
+	it.ok("desinstalar")
+	if !strings.Contains(it.read(it.log), "--user disable --now aforo.service") {
+		t.Errorf("the service was never stopped: %q", it.read(it.log))
+	}
+}
+
+// otherJobTookIt: two slots. A was approved first but is still in its light part,
+// so the job of B was matched to the approval of A. It returns both approvals.
+func otherJobTookIt(s *sandbox) (*machine, reply, reply) {
+	m := s.idle(32*gb, 16)
+	first := s.heavy("npm ci && npm run build")
+	m.uptime(1001)
+	second := s.heavy("cargo build")
+	m.process(proc{pid: 60, argv: []string{"cargo", "build"}, start: 1002})
+	m.uptime(1003)
+	s.heavy("npm test") // refused, but it matches the running job to an approval
+	return m, first, second
+}
+
+func (s *sandbox) onlyOneFits(what string) {
+	s.t.Helper()
+	if third, fourth := s.heavy("npm test"), s.heavy("npm test"); !third.Allowed || fourth.Allowed {
+		s.t.Errorf("%s: one place was free, the other is taken: %+v %+v", what, third, fourth)
+	}
+}
+
+// S7, S8: a release must not free the place of an approved job that has not started.
+func TestReleaseKeepsTheOtherApproval(t *testing.T) {
+	s := newSandbox(t)
+	ended := proc{pid: 60, argv: []string{"true"}, start: 1002}
+
+	m, _, second := otherJobTookIt(s)
+	m.process(ended)
+	s.aforo("liberar", second.Approval)
+	s.onlyOneFits("released at once")
+
+	s.forget()
+	m, _, second = otherJobTookIt(s)
+	m.process(ended)
+	if a := s.heavy("npm test"); !a.Allowed { // the end is seen before the release arrives
+		t.Fatalf("%+v", a)
+	}
+	s.aforo("liberar", second.Approval)
+	if a := s.heavy("npm test"); a.Allowed {
+		t.Errorf("the first call and the last one hold both places: %+v", a)
+	}
+}
+
+// The job is still running, so it was the first one's: the second only gives back its own.
+func TestReleaseWhileTheMatchedJobRuns(t *testing.T) {
+	s := newSandbox(t)
+	_, _, second := otherJobTookIt(s)
+	s.aforo("liberar", second.Approval)
+	s.onlyOneFits("still running")
+}
+
+// Both calls ended: both places are free.
+func TestBothReleasesFreeBothPlaces(t *testing.T) {
+	s := newSandbox(t)
+	m, first, second := otherJobTookIt(s)
+	m.process(proc{pid: 60, argv: []string{"true"}, start: 1002})
+	s.aforo("liberar", second.Approval)
+	s.aforo("liberar", first.Approval)
+	if third, fourth := s.heavy("npm test"), s.heavy("npm test"); !third.Allowed || !fourth.Allowed {
+		t.Errorf("%+v %+v", third, fourth)
 	}
 }
