@@ -122,7 +122,7 @@ func TestExtensionAllows(t *testing.T) {
 func TestExtensionForgetsFinishedCalls(t *testing.T) {
 	e := newExtensionTest(t, yes)
 	e.play(spawn, act{"end": "s1"}, act{"tool": "subagent_run", "id": "s2"})
-	if calls := e.asked(); len(calls) != 2 || calls[1] != "agente --json" {
+	if calls := e.asked(); len(calls) != 2 || strings.Contains(calls[1], "--mantener") {
 		t.Errorf("%q", calls)
 	}
 }

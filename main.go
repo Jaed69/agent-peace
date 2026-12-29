@@ -8,6 +8,7 @@ import (
 	"io"
 	"os"
 	"slices"
+	"strconv"
 	"strings"
 )
 
@@ -17,6 +18,8 @@ const help = `aforo: cuánto trabajo aguanta esta máquina ahora mismo.
                             gasta cada comando pesado en marcha
   aforo agente [--json]     ¿puede empezar otro subagente? (si dice sí, aparta el cupo)
   aforo pesado [--json]     ¿puede empezar este comando? (la orden va por la entrada estándar)
+                            Quien espera va por orden. La extensión añade --turno (su sitio),
+                            --chat y --mantener (permisos que aún tiene).
   aforo aprendido [--json]  lo que ha aprendido que gasta cada comando pesado
   aforo liberar ID          devuelve un permiso que ya no se usa (lo hace la extensión)
   aforo servicio [--soltar] ajusta el techo de memoria de los agentes (lo corre systemd);
@@ -32,8 +35,8 @@ Ajustes opcionales en ~/.config/aforo/config.json.
 // options accepted by each command.
 var commands = map[string][]string{
 	"estado":      {"--json"},
-	"agente":      {"--json", "--mantener"},
-	"pesado":      {"--json", "--mantener"},
+	"agente":      {"--json", "--mantener", "--turno", "--chat"},
+	"pesado":      {"--json", "--mantener", "--turno", "--chat"},
 	"aprendido":   {"--json"},
 	"servicio":    {"--soltar"},
 	"instalar":    {"--dry-run"},
@@ -43,8 +46,11 @@ var commands = map[string][]string{
 
 type options struct {
 	flags map[string]bool
-	keep  []string // approvals the caller still holds
+	asker asker
 }
+
+// takesValue are the options followed by their value.
+var takesValue = []string{"--mantener", "--turno", "--chat"}
 
 func run(args []string, in io.Reader, out, errOut io.Writer) int {
 	command := "estado"
@@ -67,13 +73,19 @@ func run(args []string, in io.Reader, out, errOut io.Writer) int {
 		switch {
 		case !slices.Contains(accepted, args[i]):
 			known = false
-		case args[i] == "--mantener" && i+1 < len(args):
-			i++
-			opts.keep = append(opts.keep, args[i])
-		case args[i] == "--mantener":
-			known = false
-		default:
+		case !slices.Contains(takesValue, args[i]):
 			opts.flags[args[i]] = true
+		case i+1 == len(args):
+			known = false
+		case args[i] == "--mantener":
+			i++
+			opts.asker.keep = append(opts.asker.keep, args[i])
+		case args[i] == "--turno":
+			i++
+			opts.asker.turn = args[i]
+		default: // --chat
+			i++
+			opts.asker.chat, _ = strconv.Atoi(args[i])
 		}
 	}
 	if !known {
@@ -90,7 +102,7 @@ func run(args []string, in io.Reader, out, errOut io.Writer) int {
 			fmt.Fprint(out, s.text())
 		}
 	case "agente", "pesado":
-		a := decide(command, in, opts.keep, errOut)
+		a := decide(command, in, opts.asker, errOut)
 		if opts.flags["--json"] {
 			printJSON(out, a)
 		} else {

@@ -85,6 +85,13 @@ Para el mismo comando en el mismo proyecto calcula lo más alto de las últimas 
 empezar cuenta como lo que se calcula que gastará, sin esperar 10 s. `aforo aprendido` lo lista.
 Un comando que dura menos de 30 s puede no medirse nunca: sigue la regla de arriba.
 
+### Quién espera
+
+- **Comandos pesados**: empiezan en el orden en que pidieron. Quien espera conserva su sitio mientras
+  vuelve a preguntar; si deja de hacerlo, en 10 s lo pierde. Sin nada en marcha no se frena a nadie.
+- **Subagentes**: si otro chat espera cupo, el chat que ya tiene su parte (el límite repartido entre los
+  chats que tienen o piden) le deja el siguiente. Un chat es un `pi` con los `pi` que cuelgan de él.
+
 Si el agente no puede empezar algo, la extensión reintenta durante 20 s (`AFORO_WAIT_MS`, en ms; con
 0 no espera) y luego lo rechaza con el motivo. Si lo único que estorba es otra llamada del mismo mensaje, lo rechaza al instante y pide
 lanzarlas una tras otra. Al terminar un comando pesado, su turno queda libre en el acto.

@@ -92,7 +92,9 @@ func status(cfg config) report {
 	}
 	a, h := &result.Agents, &result.Heavy
 	a.Allowed, a.Reason = agentVerdict(s, cfg, a.Running+a.Pending, limit, costMB)
-	h.Allowed, h.Reason, _ = heavyVerdict(s, cfg, heavyLoadOf(&approvals, readHistory(), r.labelledJobs(jobs), use, now))
+	load := heavyLoadOf(&approvals, readHistory(), r.labelledJobs(jobs), use, now)
+	load.ahead = approvals.Heavy.arrive("", 0, now)
+	h.Allowed, h.Reason, _ = heavyVerdict(s, cfg, load)
 	return result
 }
 

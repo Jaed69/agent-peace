@@ -5,6 +5,7 @@ package main
 import (
 	"fmt"
 	"io"
+	"maps"
 )
 
 type answer struct {
@@ -29,9 +30,16 @@ func (a answer) text() string {
 	return fmt.Sprintf("%s: %s (van %d, límite %d)", verdict, a.Reason, a.Running, a.Limit)
 }
 
+// asker is what the caller says about itself.
+type asker struct {
+	keep []string // approvals it still holds
+	turn string   // its place in the queue, the same every time it asks again
+	chat int      // the agent process asking
+}
+
 // decide answers `aforo agente` or `aforo pesado`. It fails open: a problem of
 // aforo itself never stops the work.
-func decide(command string, in io.Reader, keep []string, warn io.Writer) (result answer) {
+func decide(command string, in io.Reader, who asker, warn io.Writer) (result answer) {
 	defer func() {
 		if problem := recover(); problem != nil {
 			result = answer{Allowed: true, Reason: fmt.Sprintf("aforo falló (%v); no freno nada", problem)}
@@ -40,11 +48,11 @@ func decide(command string, in io.Reader, keep []string, warn io.Writer) (result
 	cfg := loadConfig(warn)
 	var err error
 	if command == "agente" {
-		result, err = decideAgent(newReader(), cfg, keep)
+		result, err = decideAgent(newReader(), cfg, who)
 	} else {
 		var text []byte
 		if text, err = io.ReadAll(io.LimitReader(in, 1<<20)); err == nil {
-			result, err = decideHeavy(newReader(), cfg, string(text), keep)
+			result, err = decideHeavy(newReader(), cfg, string(text), who)
 		}
 	}
 	if err != nil {
@@ -61,27 +69,56 @@ func agentState(r *reader, cfg config, s snapshot, table processTable) (running 
 	return running, costMB, agentLimit(s, cfg, len(running), costMB)
 }
 
-func decideAgent(r *reader, cfg config, keep []string) (result answer, err error) {
+func decideAgent(r *reader, cfg config, who asker) (result answer, err error) {
+	keep := who.keep
 	err = withLedger(func(l *ledger) {
 		s := measure(r, cfg)
 		r.noteSwap()
-		running, costMB, limit := agentState(r, cfg, s, r.processes())
+		table := r.processes()
+		running, costMB, limit := agentState(r, cfg, s, table)
 		now := r.now()
 		l.Agent.reconcile(running, now)
 		l.Agent.keep(keep, now)
 		l.Heavy.keep(keep, now)
 		result = answer{Running: len(running) + len(l.Agent.Approvals), Limit: limit}
-		result.Allowed, result.Reason = agentVerdict(s, cfg, result.Running, limit, costMB)
+
+		chat := table.chatOf(who.chat, cfg.ProcessNames)
+		has := map[int]int{} // subagents of each chat, running or approved
+		for _, p := range running {
+			has[table.chatOf(p.pid, cfg.ProcessNames)]++
+		}
+		for _, a := range l.Agent.Approvals {
+			has[a.Chat]++
+		}
+		l.Agent.arrive(who.turn, chat, now)
+		// judge answers as if the caller did not have own of its approvals.
+		judge := func(own int) (bool, string) {
+			allowed, reason := agentVerdict(s, cfg, result.Running-own, limit, costMB)
+			// With none running nothing is ever held back.
+			if allowed && chat != 0 && result.Running-own > 0 {
+				mine := maps.Clone(has)
+				mine[chat] -= own
+				if why, yield := yields(chat, limit, mine, l.Agent.Queue); yield {
+					return false, why
+				}
+			}
+			return allowed, reason
+		}
+		result.Allowed, result.Reason = judge(0)
 		if result.Allowed {
-			result.Approval = l.Agent.grant(now)
+			result.Approval = l.Agent.grant(now, chat)
 		} else if own := l.Agent.pending(keep); own > 0 {
-			result.Sibling, _ = agentVerdict(s, cfg, result.Running-own, limit, costMB)
+			result.Sibling, _ = judge(own)
+		}
+		if result.Allowed || result.Sibling { // neither asks again
+			l.Agent.leave(who.turn)
 		}
 	})
 	return result, err
 }
 
-func decideHeavy(r *reader, cfg config, command string, keep []string) (result answer, err error) {
+func decideHeavy(r *reader, cfg config, command string, who asker) (result answer, err error) {
+	keep := who.keep
 	heavy := heavyCommand(command, cfg.ExtraHeavy) != notHeavy
 	if !heavy {
 		return answer{Allowed: true, Heavy: &heavy, Reason: "no es un comando pesado"}, nil
@@ -106,19 +143,22 @@ func decideHeavy(r *reader, cfg config, command string, keep []string) (result a
 			s := measure(r, cfg)
 			r.noteSwap()
 			load := heavyLoadOf(l, history, r.labelledJobs(jobs), use, now)
-			load.next = next
+			load.next, load.ahead = next, l.Heavy.arrive(who.turn, 0, now)
 			result = answer{Heavy: &heavy, Running: load.running + load.waiting, Limit: heavyMax(s, cfg)}
 			result.Allowed, result.Reason, unmeasured = heavyVerdict(s, cfg, load)
 			if result.Allowed {
-				result.Approval = l.Heavy.grant(now)
+				result.Approval = l.Heavy.grant(now, 0)
 				l.watch(result.Approval, project, labels, now)
 			} else if own := l.Heavy.pending(keep); own > 0 {
 				// By cost, nothing else starts until the caller's own approved call has.
 				result.Sibling = cfg.HeavySlots == 0
 				if !result.Sibling {
-					load.waiting -= own
+					load.waiting, load.ahead = load.waiting-own, 0
 					result.Sibling, _, _ = heavyVerdict(s, cfg, load)
 				}
+			}
+			if result.Allowed || result.Sibling { // neither asks again
+				l.Heavy.leave(who.turn)
 			}
 		})
 		if err != nil || !unmeasured {

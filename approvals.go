@@ -24,6 +24,7 @@ type approval struct {
 	ID      string  `json:"id"`
 	Granted float64 `json:"granted"` // seconds since boot
 	Expires float64 `json:"expires"`
+	Chat    int     `json:"chat,omitempty"` // of a subagent's approval
 }
 
 type processID struct {
@@ -40,7 +41,8 @@ type use struct {
 
 type book struct {
 	Approvals []approval `json:"approvals"`
-	Consumed  []use      `json:"consumed"` // processes that already used one
+	Consumed  []use      `json:"consumed"`        // processes that already used one
+	Queue     []ticket   `json:"queue,omitempty"` // who waits, first come first
 }
 
 type ledger struct {
@@ -118,6 +120,8 @@ func (b *book) drop(id string, isRunning func(processID) bool) {
 func release(id string) error {
 	return withLedger(func(l *ledger) {
 		l.ended(id, newReader().now())
+		l.Agent.leave(id) // a call that gives up its place
+		l.Heavy.leave(id)
 		// Only a subagent that never started is given back, so no other was matched to it.
 		l.Agent.drop(id, func(processID) bool { return true })
 		l.Heavy.drop(id, func(job processID) bool {
@@ -145,9 +149,9 @@ func (b *book) keep(ids []string, now float64) {
 	}
 }
 
-func (b *book) grant(now float64) string {
+func (b *book) grant(now float64, chat int) string {
 	id := fmt.Sprintf("%d-%x", os.Getpid(), time.Now().UnixNano())
-	b.Approvals = append(b.Approvals, approval{id, now, now + approvalSeconds})
+	b.Approvals = append(b.Approvals, approval{id, now, now + approvalSeconds, chat})
 	return id
 }
 

@@ -162,6 +162,7 @@ func heavyMax(s snapshot, cfg config) int {
 // heavyLoad is what already holds a heavy turn.
 type heavyLoad struct {
 	running, waiting int       // jobs, and approvals that nothing has started
+	ahead            int       // calls that wait and came first
 	youngest         float64   // seconds the newest job of unknown cost has been running
 	use              []jobUse  // what the jobs take; nil if not measured
 	coming           int       // MB that jobs just started are still expected to take
@@ -176,7 +177,11 @@ func heavyVerdict(s snapshot, cfg config, load heavyLoad) (allowed bool, reason 
 		return false, fmt.Sprintf(format, values...), false
 	}
 	switch {
-	case used == 0 || cfg.HeavySlots > 0 && used < limit:
+	case used == 0: // whoever waits: an idle machine never turns work away
+		return true, "hay turno", false
+	case load.ahead > 0:
+		return no("hay %d pedido(s) pesado(s) antes en la cola", load.ahead)
+	case cfg.HeavySlots > 0 && used < limit:
 		return true, "hay turno", false
 	case cfg.HeavySlots > 0:
 		return no("no hay turno libre: %d comando(s) pesado(s) en marcha y cupo para %d", used, limit)

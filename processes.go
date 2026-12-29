@@ -102,15 +102,17 @@ func (t processTable) hasAncestor(p *process, is func(*process) bool) bool {
 	return false
 }
 
+// isAgent reports a process of one of the agent programs.
+func isAgent(p *process, names []string) bool {
+	return slices.ContainsFunc(names, func(name string) bool { return p.comm == name[:min(len(name), 15)] })
+}
+
 // subagents are agent processes whose parent is one too. A `pi` started by a
 // command of a chat (through a shell) is not a subagent.
 func (t processTable) subagents(names []string) []*process {
-	isAgent := func(p *process) bool {
-		return slices.ContainsFunc(names, func(name string) bool { return p.comm == name[:min(len(name), 15)] })
-	}
 	var found []*process
 	for _, p := range t {
-		if parent := t[p.ppid]; isAgent(p) && parent != nil && isAgent(parent) {
+		if parent := t[p.ppid]; isAgent(p, names) && parent != nil && isAgent(parent, names) {
 			found = append(found, p)
 		}
 	}

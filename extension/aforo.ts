@@ -139,9 +139,11 @@ export default function (pi: any) {
 		const every = setting("AFORO_RETRY_MS", 5000) || 5000;
 		// A time, not a number of tries: slow answers do not stretch the wait.
 		const deadline = Date.now() + setting("AFORO_WAIT_MS", 20000);
+		// The same place in the queue every time this call asks; aforo forgets it when it stops.
+		const queue = ["--turno", `${process.pid}-${event.toolCallId}`, "--chat", String(process.pid)];
 		for (;;) {
 			const keep = [...held.values()].flatMap(({ approval }) => ["--mantener", approval]);
-			const answer = await ask([kind, "--json", ...keep], input, signal, ctx?.cwd);
+			const answer = await ask([kind, "--json", ...keep, ...queue], input, signal, ctx?.cwd);
 			// Recorded even if aborted meanwhile: the end of the call gives it back.
 			if (answer?.approval) held.set(event.toolCallId, { approval: answer.approval, tool });
 			if (signal?.aborted) return refusal(kind, answer);
