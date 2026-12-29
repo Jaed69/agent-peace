@@ -14,6 +14,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 const (
@@ -33,6 +34,8 @@ type sandbox struct {
 	t                         *testing.T
 	tmp, home, bin, run, root string
 	env                       map[string]string
+	counters                  []func(seconds float64) // of the jobs made busy
+	elapsed                   time.Duration           // on their clock
 }
 
 func newSandbox(t *testing.T) *sandbox {
@@ -117,6 +120,9 @@ func (s *sandbox) command(stdin string, args ...string) *exec.Cmd {
 
 func (s *sandbox) exec(cmd *exec.Cmd) result {
 	s.t.Helper()
+	if self, _ := os.Executable(); s.counters != nil && cmd.Path == self {
+		return s.here(cmd)
+	}
 	var out, errOut bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &out, &errOut
 	err := cmd.Run()

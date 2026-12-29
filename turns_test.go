@@ -5,6 +5,7 @@ package main
 import (
 	"bytes"
 	"fmt"
+	"math"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -21,30 +22,52 @@ func (m *machine) job(pid, pssMB int) {
 	m.process(proc{pid: pid, argv: []string{"cargo", "build"}, start: 985, pssKB: pssMB * mb})
 }
 
-// busy rewrites something every few ms until the test ends, as a running job
-// moves its counters. total is what it has used so far, in seconds of one core.
+// busy is a running job that moves its counters: write gets what it has used so
+// far, in seconds of one core. Time is not the real one: only the pause between
+// the two looks moves it, so what is measured follows from the numbers alone,
+// however loaded the machine is. From here on the commands of this sandbox run
+// in this process, where that clock is.
 func (s *sandbox) busy(cores float64, write func(seconds float64)) {
-	stop, done := make(chan struct{}), make(chan struct{})
-	start := time.Now()
 	write(0)
-	go func() {
-		defer close(done)
-		for {
-			select {
-			case <-stop:
-				return
-			case <-time.After(5 * time.Millisecond):
-				write(time.Since(start).Seconds() * cores)
-			}
+	s.counters = append(s.counters, func(seconds float64) { write(seconds * cores) })
+}
+
+// here runs a command of the CLI in this process, on the clock of busy.
+func (s *sandbox) here(cmd *exec.Cmd) result {
+	s.t.Helper()
+	for _, key := range []string{"XDG_CONFIG_HOME", "XDG_STATE_HOME"} {
+		s.t.Setenv(key, "") // the sandbox's HOME decides, as in a command of its own
+	}
+	for key, value := range s.env {
+		if key != "PATH" && key != "AGENT_PEACE_AS_CLI" {
+			s.t.Setenv(key, value)
 		}
-	}()
-	s.t.Cleanup(func() { close(stop); <-done })
+	}
+	if cmd.Dir != "" {
+		before, err := os.Getwd()
+		if err != nil || os.Chdir(cmd.Dir) != nil {
+			s.t.Fatal(cmd.Dir, err)
+		}
+		defer func() { _ = os.Chdir(before) }()
+	}
+	clock, pause := sampleClock, samplePause
+	defer func() { sampleClock, samplePause = clock, pause }()
+	sampleClock = func() time.Time { return time.Time{}.Add(s.elapsed) }
+	samplePause = func(wait time.Duration) {
+		s.elapsed += max(wait, 0)
+		for _, count := range s.counters {
+			count(s.elapsed.Seconds())
+		}
+	}
+	var out, errOut bytes.Buffer
+	code := run(cmd.Args[1:], cmd.Stdin, &out, &errOut)
+	return result{code, out.String(), errOut.String()}
 }
 
 // burn makes a process use that many cores.
 func (m *machine) burn(p proc, cores float64) {
 	m.s.busy(cores, func(seconds float64) {
-		p.cpuTicks = int(seconds * ticksPerSecond)
+		p.cpuTicks = int(math.Round(seconds * ticksPerSecond))
 		m.process(p)
 	})
 }
@@ -179,7 +202,7 @@ func TestCPUForANewJob(t *testing.T) { // (d)
 	m := s.idle(32*gb, 16)
 	m.container(20, 21, 985, "abc", 100, "pytest", "-n", "4")
 	s.busy(12, func(seconds float64) {
-		m.write("sys/fs/cgroup/"+fmt.Sprintf(scope, "abc")+"/cpu.stat", fmt.Sprintf("usage_usec %d\n", int(seconds*1e6)))
+		m.write("sys/fs/cgroup/"+fmt.Sprintf(scope, "abc")+"/cpu.stat", fmt.Sprintf("usage_usec %d\n", int(math.Round(seconds*1e6))))
 	})
 	s.refused("12 cores in a container", "cores")
 }
@@ -246,7 +269,7 @@ func TestManyRequestsWhileAJobRunsGetOne(t *testing.T) {
 // sampledDuring says whether the job's memory was read while ask ran, which
 // only the sample does: the file is a FIFO, whose writer gets through only if
 // somebody opens it.
-func (s *sandbox) sampledDuring(pid int, ask func()) bool {
+func (s *sandbox) sampledDuring(pid int, ask func(), meanwhile ...func()) bool {
 	s.t.Helper()
 	fifo := filepath.Join(s.root, fmt.Sprintf("proc/%d/smaps_rollup", pid))
 	_ = os.Remove(fifo)
@@ -257,6 +280,9 @@ func (s *sandbox) sampledDuring(pid int, ask func()) bool {
 	go func() {
 		defer close(read)
 		if file, err := os.OpenFile(fifo, os.O_WRONLY, 0); err == nil {
+			for _, act := range meanwhile {
+				act()
+			}
 			_, _ = file.WriteString("Pss: 102400 kB\n")
 			file.Close()
 		}
@@ -304,13 +330,30 @@ func TestCPUIsSampledOnlyWhenItDecides(t *testing.T) {
 
 // --- what is measured ---
 
+// The real program on the real clock. A job's memory is read between the two
+// looks at its CPU, so a FIFO there moves its counter at exactly that moment.
+func TestCPUIsWhatChangedBetweenTheTwoLooks(t *testing.T) {
+	s := newSandbox(t)
+	m := s.idle(32*gb, 16)
+	job := proc{pid: 10, argv: []string{"cargo", "build"}, start: 985}
+	m.process(job)
+	var jobs []jobStatus
+	s.sampledDuring(10, func() { jobs = s.jobs() }, func() {
+		job.cpuTicks = 1000 * ticksPerSecond // more than every core could: all 16
+		m.process(job)
+	})
+	if len(jobs) != 1 || jobs[0].Cores != 16 || jobs[0].MemoryMB != 100 {
+		t.Errorf("%+v", jobs)
+	}
+}
+
 func TestStatusShowsEachJob(t *testing.T) {
 	s := newSandbox(t)
 	m := s.idle(32*gb, 16)
 	m.burn(proc{pid: 10, argv: []string{"pytest", "-n", "4", "--token=hunter2"}, start: 985, pssKB: 300 * mb}, 3)
 	m.process(proc{pid: 11, ppid: 10, argv: []string{"python", "worker"}, start: 986, pssKB: 700 * mb})
 	jobs := s.jobs()
-	if len(jobs) != 1 || jobs[0].Name != "pytest" || jobs[0].MemoryMB != 1000 || jobs[0].Cores < 1.5 || jobs[0].Cores > 4.5 {
+	if len(jobs) != 1 || jobs[0].Name != "pytest" || jobs[0].MemoryMB != 1000 || jobs[0].Cores != 3 {
 		t.Fatalf("%+v", jobs)
 	}
 	out := s.cli("status").out

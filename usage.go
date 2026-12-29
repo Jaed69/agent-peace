@@ -14,6 +14,13 @@ import (
 
 const sampleTime = 100 * time.Millisecond
 
+// The clock of the sample. Tests replace it, so that what they measure does not
+// depend on how loaded the machine is.
+var (
+	sampleClock = time.Now
+	samplePause = time.Sleep
+)
+
 // jobUse is what one running heavy job takes.
 type jobUse struct {
 	Name     string  `json:"name"` // program and subcommand, never its arguments
@@ -138,7 +145,7 @@ type cgroupCPU struct {
 }
 
 func (r *reader) cgroupCPU(cgroup string) cgroupCPU {
-	return cgroupCPU{r.keyed(cgroup + "/cpu.stat")["usage_usec"], time.Now()}
+	return cgroupCPU{r.keyed(cgroup + "/cpu.stat")["usage_usec"], sampleClock()}
 }
 
 // busyTicks is the CPU that the trees under roots used between two looks. A
@@ -185,7 +192,7 @@ func busyTicks(before, after processTable, roots []int, since int64) int64 {
 // measureJobs looks at the running jobs twice, sampleTime apart.
 func (r *reader) measureJobs(cfg config) []jobUse {
 	since := int64(r.now() * ticksPerSecond)
-	began := time.Now()
+	began := sampleClock()
 	before := r.processes()
 	groups := r.heavyGroups(before, cfg)
 	jobs, feet := groups.jobs(), r.footprints(before, groups)
@@ -206,8 +213,8 @@ func (r *reader) measureJobs(cfg config) []jobUse {
 		kb += r.memoryKB(descendants(children, slices.Clone(feet[i].roots), nil))
 		use[i].MemoryMB = int(kb / 1024)
 	}
-	time.Sleep(sampleTime - time.Since(began))
-	elapsed := time.Since(began).Seconds()
+	samplePause(sampleTime - sampleClock().Sub(began))
+	elapsed := sampleClock().Sub(began).Seconds()
 	after := r.processes()
 	cores := float64(r.cores())
 	for i := range use {
