@@ -59,6 +59,8 @@ type report struct {
 	CeilingMB      int                `json:"memory_high_mb"`
 	CeilingProblem string             `json:"memory_high_problem,omitempty"` // why the service leaves it alone
 	Service        *serviceReport     `json:"service"`
+	On             onReport           `json:"on"`
+	OnProblem      string             `json:"on_problem,omitempty"`
 }
 
 // status reads everything and changes nothing.
@@ -90,6 +92,11 @@ func status(cfg config) report {
 		Heavy:     heavyReport{Running: len(jobs), Pending: len(approvals.Heavy.Approvals), Slots: heavyMax(s, cfg), Jobs: use},
 		CeilingMB: ceilingMB(r, cfg),
 		Service:   r.serviceCost(table, now),
+	}
+	on, err := readSwitches()
+	result.On = onReport{on.Todos}
+	if err != nil {
+		result.OnProblem = err.Error()
 	}
 	if _, err := readLimits(); err != nil {
 		result.CeilingProblem = err.Error()
@@ -132,6 +139,10 @@ func (s report) text() string {
 		return no
 	}
 	line("aforo: lo que aguanta esta máquina ahora")
+	line("%s", s.On.text())
+	if s.OnProblem != "" {
+		line("  %s", s.OnProblem)
+	}
 	line("Máquina: %s de RAM, %d núcleos", gigabytes(s.TotalMB), s.Cores)
 	line("Reserva para el sistema: %s", gigabytes(s.ReserveMB))
 	line("Memoria libre: %s + %s que aporta zram = %s efectivos",
@@ -170,7 +181,10 @@ func (s report) text() string {
 	for _, job := range h.Jobs {
 		line("  %s: %s, %.1f núcleos", job.Name, gigabytes(job.MemoryMB), job.Cores)
 	}
-	line("Techo de memoria para los agentes: %s", gigabytes(s.CeilingMB))
+	// The ceiling is only set while everything is on.
+	if s.On.Todos {
+		line("Techo de memoria para los agentes: %s", gigabytes(s.CeilingMB))
+	}
 	if s.CeilingProblem != "" {
 		line("  El servicio lo tiene suspendido: %s", s.CeilingProblem)
 	}

@@ -81,6 +81,7 @@ func TestUninstallCanBeRetried(t *testing.T) {
 	installed := filepath.Join(s.home, ".local/bin/aforo")
 	s.writeFile(settings, "{\n  \"max_concurrency\": 2\n}\n", 0o600)
 	s.aforo("instalar")
+	s.aforo("activar", "--todos")
 	good := s.read(settings)
 	s.writeFile(settings, good+"}", 0o600)
 	if r := s.aforo("desinstalar"); r.code == 0 {
@@ -108,7 +109,7 @@ func TestJSONWithoutCommand(t *testing.T) {
 // S13: a retry must still stop the service when systemctl failed the first time.
 func TestUninstallRetryStillDisablesTheService(t *testing.T) {
 	it := newInstallTest(t)
-	it.ok("instalar")
+	it.everything()
 	it.script("systemctl", "echo 'Failed to connect to bus' >&2\nexit 1\n")
 	if r := it.aforo("desinstalar"); r.code == 0 {
 		t.Fatalf("%+v", r)

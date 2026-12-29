@@ -253,7 +253,7 @@ func TestDamagedRecordStopsBeforeAnyChange(t *testing.T) {
 	for _, damage := range []string{"{broken", "", "null", "{}"} {
 		it := newInstallTest(t)
 		it.writeFile(it.settings(), subagentsJSON, 0o600)
-		it.ok("instalar")
+		it.everything()
 		it.writeFile(filepath.Join(it.home, ".local/state/aforo/install.json"), damage, 0o600)
 		before, calls := it.snapshot(), it.read(it.log)
 		for _, command := range []string{"instalar", "desinstalar"} {
@@ -267,7 +267,7 @@ func TestDamagedRecordStopsBeforeAnyChange(t *testing.T) {
 
 func TestProgramStaysWhileTheCeilingIsNotReleased(t *testing.T) {
 	it := newInstallTest(t)
-	it.ok("instalar")
+	it.everything()
 	it.crashedService()
 	it.script("systemctl", `case "$*" in *set-property*) exit 1 ;; esac`+"\n"+`echo "$@" >> "`+it.log+`"`+"\n")
 	r := it.aforo("desinstalar")
@@ -291,7 +291,7 @@ func TestUninstallWithoutAUserManager(t *testing.T) {
 	wants := ".config/systemd/user/default.target.wants/aforo.service"
 	setUp := func() *installTest {
 		it := newInstallTest(t)
-		it.ok("instalar")
+		it.everything()
 		it.crashedService()
 		link := filepath.Join(it.home, wants)
 		if err := os.MkdirAll(filepath.Dir(link), 0o755); err != nil {
@@ -335,7 +335,7 @@ func TestFailedReinstallKeepsTheOriginalValue(t *testing.T) {
 	for _, retry := range []bool{false, true} {
 		it := newInstallTest(t)
 		it.writeFile(it.settings(), subagentsJSON, 0o600) // 3
-		it.ok("instalar")
+		it.everything()
 		it.config(`{"max_agents": 12}`)
 		if err := os.Chmod(it.agentHome, 0o500); err != nil {
 			t.Fatal(err)
@@ -360,7 +360,7 @@ func TestFailedReinstallKeepsTheOriginalValue(t *testing.T) {
 func TestGoingBackToAnEarlierValueIsTheUsersChoice(t *testing.T) {
 	it := newInstallTest(t)
 	it.writeFile(it.settings(), subagentsJSON, 0o600)
-	it.ok("instalar")
+	it.everything()
 	it.config(`{"max_agents": 12}`)
 	it.ok("instalar")
 	chosen := strings.Replace(subagentsJSON, `"max_concurrency": 3`, `"max_concurrency": 8`, 1)
@@ -513,7 +513,7 @@ func TestServiceMovesOnWhenTheOldUnitIsGone(t *testing.T) {
 // S13: and it does not keep aforo installed forever.
 func TestUninstallWhenTheUnitIsGone(t *testing.T) {
 	it := newInstallTest(t)
-	it.ok("instalar")
+	it.everything()
 	record := filepath.Join(it.run, "aforo/ceiling.json")
 	it.writeFile(record, `{"unit":"old.service","memory_high":"infinity","cpu_weight":""}`, 0o600)
 	it.script("systemctl", goneUnit)

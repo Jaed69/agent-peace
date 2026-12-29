@@ -22,10 +22,12 @@ const help = `aforo: cuánto trabajo aguanta esta máquina ahora mismo.
                             --chat y --mantener (permisos que aún tiene).
   aforo aprendido [--json]  lo que ha aprendido que gasta cada comando pesado
   aforo liberar ID          devuelve un permiso que ya no se usa (lo hace la extensión)
+  aforo activar --todos     enciende el servicio y max_concurrency
+  aforo apagar --todos      los devuelve como estaban
   aforo servicio [--soltar] ajusta el techo de memoria de los agentes (lo corre systemd);
                             --soltar devuelve los límites anteriores (sale con 1 si no puede)
-  aforo instalar [--dry-run]     instala para tu usuario, sin root
-  aforo desinstalar [--dry-run]  deja todo como estaba
+  aforo instalar [--dry-run]     instala para tu usuario, sin root y apagado
+  aforo desinstalar [--dry-run]  apaga todo y deja todo como estaba
   aforo ayuda               esta ayuda
 
 Código de salida de agente y pesado: 0 si se puede, 1 si no.
@@ -38,6 +40,8 @@ var commands = map[string][]string{
 	"agente":      {"--json", "--mantener", "--turno", "--chat"},
 	"pesado":      {"--json", "--mantener", "--turno", "--chat"},
 	"aprendido":   {"--json"},
+	"activar":     {"--todos"},
+	"apagar":      {"--todos"},
 	"servicio":    {"--soltar"},
 	"instalar":    {"--dry-run"},
 	"desinstalar": {"--dry-run"},
@@ -120,6 +124,8 @@ func run(args []string, in io.Reader, out, errOut io.Writer) int {
 		} else {
 			printLearned(out, learned())
 		}
+	case "activar", "apagar":
+		return toggle(command == "activar", opts, out, errOut)
 	case "servicio":
 		if opts.flags["--soltar"] {
 			if err := releaseCeiling(); err != nil {

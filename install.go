@@ -1,7 +1,10 @@
 package main
 
 // `aforo instalar` and `desinstalar`, for the current user and without root.
-// The only agent settings file ever opened is subagents.json.
+// Installing only puts the program and the extension in place, turned off. What
+// every chat shares (the service, its limits and max_concurrency) changes only
+// with `aforo activar --todos`. The only agent settings file ever opened is
+// subagents.json.
 
 import (
 	"bytes"
@@ -74,8 +77,15 @@ func (p previous) ours(value string) bool {
 }
 
 type installRecord struct {
-	AgentHomes []string            `json:"agent_homes"`
-	Settings   map[string]previous `json:"settings"`
+	AgentHomes []string `json:"agent_homes"`
+	// Settings is what each settings file had; empty while nothing was changed.
+	Settings map[string]previous `json:"settings"`
+}
+
+// encode cannot fail: the record holds only values read from valid JSON.
+func (r installRecord) encode() []byte {
+	data, _ := json.MarshalIndent(r, "", "  ")
+	return data
 }
 
 // readRecord is empty only if there is no file: a damaged one is an error, since
@@ -90,7 +100,7 @@ func readRecord(path string) (installRecord, error) {
 	if err == nil {
 		err = json.Unmarshal(data, &record)
 	}
-	if err == nil && (len(record.AgentHomes) == 0 || len(record.Settings) == 0) {
+	if err == nil && (len(record.AgentHomes) == 0 || record.Settings == nil) {
 		err = errors.New("está incompleto")
 	}
 	if err != nil {
@@ -214,79 +224,143 @@ func carryOut(steps []step, dryRun bool, out, errOut io.Writer) int {
 
 func install(dryRun bool, out, errOut io.Writer) int {
 	p := locate()
-	cfg := loadConfig(errOut)
 	self, err := os.Executable()
 	var program []byte
 	if err == nil {
 		program, err = os.ReadFile(self)
 	}
-	settings := settingsPath(p.agentHome)
-	o, mode, exists, settingsErr := readSettings(settings)
 	record, recordErr := readRecord(p.record)
-	problems := errors.Join(err, settingsErr, recordErr,
-		foreign(p.binary, isBinary), foreign(p.unit, isUnit), foreign(extensionPath(p.agentHome), isExtension))
+	on, switchesErr := readSwitches()
+	problems := errors.Join(err, recordErr, switchesErr,
+		foreign(p.binary, isBinary), foreign(extensionPath(p.agentHome), isExtension))
+	if !slices.Contains(record.AgentHomes, p.agentHome) {
+		record.AgentHomes = append(record.AgentHomes, p.agentHome)
+	}
+	var keep []step
+	var change [][]step
+	if problems == nil && on.Todos { // the new program and settings take over
+		keep, change, problems = sharedSteps(p, loadConfig(errOut), record)
+	} else if problems == nil {
+		keep = put(p.record, record.encode(), 0o600)
+	}
 	if problems != nil {
 		fmt.Fprintf(errOut, "aforo: no instalé nada.\n%v\n", problems)
 		return 1
 	}
+	files := append(put(p.binary, program, 0o755), put(extensionPath(p.agentHome), extensionSource, 0o644)...)
+	// The record goes first and alone: without it nothing could be restored. The
+	// settings only change once the files that need them are there.
+	code := runSteps(append([][]step{keep, files}, change...), dryRun, "aforo instalar", out, errOut)
+	if code == 0 && !dryRun {
+		fmt.Fprintln(out, "Listo. Las sesiones nuevas de pi ya tienen aforo; las abiertas, al reiniciarlas.")
+		if !on.Todos {
+			fmt.Fprintln(out, "Está apagado y no frena nada: enciéndelo con aforo activar --todos.")
+		}
+	}
+	return code
+}
 
-	if !slices.Contains(record.AgentHomes, p.agentHome) {
-		record.AgentHomes = append(record.AgentHomes, p.agentHome)
-	}
-	wanted := strconv.Itoa(cfg.MaxAgents)
-	current, has := o.get(concurrencyKey)
-	before, known := record.Settings[settings]
-	// Keep the original value unless the user changed it since the last install.
-	if !known || !has || !before.ours(string(current)) {
-		before = previous{Had: has, Value: current, Created: !exists}
-		known = false
-	}
-	before.Set, before.Replaced = wanted, ""
-	if known && string(current) != wanted {
-		before.Replaced = string(current)
-	}
-	// encode cannot fail: the record holds only values read from valid JSON.
-	encode := func() []byte {
-		record.Settings[settings] = before
-		data, _ := json.MarshalIndent(record, "", "  ")
-		return data
-	}
-	recordData := encode()
-	// Once the settings hold the new value, the earlier one is no longer ours.
-	var confirm []step
-	if before.Replaced != "" {
-		before.Replaced = ""
-		final := encode()
-		confirm = []step{{"confirmar en " + p.record, func() error { return writeAtomic(p.record, final, 0o600) }}}
-	}
+// ours reports a file that is there and was written by aforo.
+func ours(path string, is func([]byte) bool) bool {
+	data, err := os.ReadFile(path)
+	return err == nil && is(data)
+}
 
-	unit := strings.ReplaceAll(unitTemplate, "{{AFORO}}", strings.ReplaceAll(p.binary, "%", "%%"))
-	files := put(p.binary, program, 0o755)
-	files = append(files, put(p.unit, []byte(unit), 0o644)...)
-	files = append(files, put(extensionPath(p.agentHome), extensionSource, 0o644)...)
-	var change []step
-	if !has || string(current) != wanted {
-		o.set(concurrencyKey, json.RawMessage(wanted))
-		change = append(change, step{fmt.Sprintf("poner %s = %s en %s", concurrencyKey, wanted, settings), func() error {
-			if err := os.MkdirAll(filepath.Dir(settings), 0o755); err != nil {
-				return err
-			}
-			return writeAtomic(realPath(settings), o.encode(), mode)
-		}})
-	}
-	service := []step{systemctl("daemon-reload"), systemctl("enable", "aforo.service"), systemctl("restart", "aforo.service")}
-	// The record goes first and alone: without it the original settings could not be
-	// restored. The settings only change once the files that need them are there.
-	for _, group := range [][]step{put(p.record, recordData, 0o600), files, change, confirm, service} {
+// runSteps applies groups in order and stops after the first that fails.
+func runSteps(groups [][]step, dryRun bool, again string, out, errOut io.Writer) int {
+	for _, group := range groups {
 		if code := carryOut(group, dryRun, out, errOut); code != 0 {
-			fmt.Fprintln(errOut, "aforo: no terminé. Corrige lo de arriba y vuelve a correr: aforo instalar")
+			fmt.Fprintln(errOut, "aforo: no terminé. Corrige lo de arriba y vuelve a correr:", again)
 			return code
 		}
 	}
-	if !dryRun {
-		fmt.Fprintln(out, "Listo. Las sesiones nuevas de pi ya usan aforo; las abiertas, al reiniciarlas.")
-	}
 	return 0
+}
+
+// sharedSteps turn on what every chat shares: the service, which sets the memory
+// ceiling and the CPU weight, and max_concurrency. keep records the settings as
+// they were; it has to be done before change.
+func sharedSteps(p places, cfg config, record installRecord) (keep []step, change [][]step, err error) {
+	wanted := strconv.Itoa(cfg.MaxAgents)
+	problems := foreign(p.unit, isUnit)
+	var settingsSteps []step
+	var replaced []string // settings whose earlier value of ours is still in the file
+	for _, home := range record.AgentHomes {
+		if _, err := os.Stat(home); err != nil && home != p.agentHome {
+			continue
+		}
+		settings := settingsPath(home)
+		o, mode, exists, err := readSettings(settings)
+		if err != nil {
+			problems = errors.Join(problems, err)
+			continue
+		}
+		current, has := o.get(concurrencyKey)
+		before, known := record.Settings[settings]
+		// Keep the original value unless the user changed it since.
+		if !known || !has || !before.ours(string(current)) {
+			before = previous{Had: has, Value: current, Created: !exists}
+			known = false
+		}
+		before.Set, before.Replaced = wanted, ""
+		if known && string(current) != wanted {
+			before.Replaced = string(current)
+			replaced = append(replaced, settings)
+		}
+		record.Settings[settings] = before
+		if !has || string(current) != wanted {
+			o.set(concurrencyKey, json.RawMessage(wanted))
+			settingsSteps = append(settingsSteps, step{fmt.Sprintf("poner %s = %s en %s", concurrencyKey, wanted, settings), func() error {
+				if err := os.MkdirAll(filepath.Dir(settings), 0o755); err != nil {
+					return err
+				}
+				return writeAtomic(realPath(settings), o.encode(), mode)
+			}})
+		}
+	}
+	if problems != nil {
+		return nil, nil, problems
+	}
+	keep = put(p.record, record.encode(), 0o600)
+	// Once the settings hold the new value, the earlier one is no longer ours.
+	var confirm []step
+	if len(replaced) > 0 {
+		for _, settings := range replaced {
+			before := record.Settings[settings]
+			before.Replaced = ""
+			record.Settings[settings] = before
+		}
+		final := record.encode()
+		confirm = []step{{"confirmar en " + p.record, func() error { return writeAtomic(p.record, final, 0o600) }}}
+	}
+	unit := strings.ReplaceAll(unitTemplate, "{{AFORO}}", strings.ReplaceAll(p.binary, "%", "%%"))
+	service := []step{systemctl("daemon-reload"), systemctl("enable", "aforo.service"), systemctl("restart", "aforo.service")}
+	return keep, [][]step{put(p.unit, []byte(unit), 0o644), settingsSteps, confirm, service}, nil
+}
+
+func activateEverything(cfg config, out, errOut io.Writer) int {
+	p := locate()
+	record, err := readRecord(p.record)
+	var keep []step
+	var change [][]step
+	if err == nil && !ours(p.binary, isBinary) {
+		err = fmt.Errorf("falta %s; primero: aforo instalar", p.binary)
+	}
+	if err == nil {
+		keep, change, err = sharedSteps(p, cfg, record)
+	}
+	if err != nil {
+		fmt.Fprintf(errOut, "aforo: no cambié nada.\n%v\n", err)
+		return 1
+	}
+	// On as soon as anything may change, so that `apagar --todos` undoes it all.
+	flag := []step{{"encender aforo en todo", func() error { return changeSwitches(func(on *switches) { on.Todos = true }) }}}
+	code := runSteps(append([][]step{keep, flag}, change...), false, "aforo activar --todos (o aforo apagar --todos)", out, errOut)
+	if code == 0 {
+		fmt.Fprintln(out, "aforo encendido en todo, también el techo de memoria, el peso de CPU y max_concurrency. "+
+			"Las sesiones de pi nuevas toman max_concurrency. Se quita con: aforo apagar --todos")
+	}
+	return code
 }
 
 func remove(path string) step {
@@ -320,29 +394,17 @@ func restore(path string, before previous, out io.Writer) ([]step, error) {
 	return []step{{text, func() error { return writeAtomic(realPath(path), o.encode(), mode) }}}, nil
 }
 
-func uninstall(dryRun bool, out, errOut io.Writer) int {
-	p := locate()
-	record, recordErr := readRecord(p.record)
-	if recordErr != nil {
-		fmt.Fprintf(errOut, "aforo: no quité nada.\n%v\nDespués vuelve a correr: aforo desinstalar\n", recordErr)
-		return 1
-	}
-	ours := func(path string, is func([]byte) bool) bool {
-		data, err := os.ReadFile(path)
-		return err == nil && is(data)
-	}
+// sharedUndo gives back what sharedSteps changed. An error means that a
+// settings file cannot be restored: then nothing else may be touched.
+func sharedUndo(p places, record installRecord, out io.Writer) ([][]step, error) {
 	// The settings go first: if one cannot be read or written, nothing else is
-	// removed and `desinstalar` can be run again once it is fixed.
-	var settings, steps, stop, release, unit, last []step
+	// removed and the command can be run again once it is fixed.
+	var settings, stop, release, unit []step
 	var problems error
 	for path, before := range record.Settings {
 		restored, err := restore(path, before, out)
 		problems = errors.Join(problems, err)
 		settings = append(settings, restored...)
-	}
-	if problems != nil {
-		fmt.Fprintf(errOut, "aforo: no quité nada.\n%v\nDespués vuelve a correr: aforo desinstalar\n", problems)
-		return 1
 	}
 	if ours(p.unit, isUnit) {
 		// The unit file stays until the service is stopped and the ceiling lifted:
@@ -358,13 +420,58 @@ func uninstall(dryRun bool, out, errOut io.Writer) int {
 		release = []step{unlessGone(step{"soltar el techo de memoria de los agentes", releaseCeiling}, forgetLimits)}
 		unit = []step{remove(p.unit), unlessGone(systemctl("daemon-reload"), func() error { return nil })}
 	}
+	return [][]step{settings, stop, release, unit}, problems
+}
+
+func deactivateEverything(cfg config, out, errOut io.Writer) int {
+	p := locate()
+	record, err := readRecord(p.record)
+	var groups [][]step
+	if err == nil {
+		groups, err = sharedUndo(p, record, out)
+	}
+	if err != nil {
+		fmt.Fprintf(errOut, "aforo: no cambié nada.\n%v\nDespués vuelve a correr: aforo apagar --todos\n", err)
+		return 1
+	}
+	if len(record.Settings) > 0 {
+		record.Settings = map[string]previous{}
+		groups = append(groups, put(p.record, record.encode(), 0o600))
+	}
+	// Last: it stays on until everything was given back.
+	groups = append(groups, []step{{"apagar aforo en todo", func() error {
+		return changeSwitches(func(on *switches) { on.Todos = false })
+	}}})
+	if code := runSteps(groups, false, "aforo apagar --todos", out, errOut); code != 0 {
+		return code
+	}
+	fmt.Fprintln(out, "aforo apagado en todo.")
+	return 0
+}
+
+func uninstall(dryRun bool, out, errOut io.Writer) int {
+	p := locate()
+	record, err := readRecord(p.record)
+	var groups [][]step
+	if err == nil {
+		groups, err = sharedUndo(p, record, out)
+	}
+	if err != nil {
+		fmt.Fprintf(errOut, "aforo: no quité nada.\n%v\nDespués vuelve a correr: aforo desinstalar\n", err)
+		return 1
+	}
+	var off, files, last []step
+	// Turned off everywhere before the files go.
+	if _, err := os.Stat(switchesPath()); err == nil {
+		off = []step{remove(switchesPath())}
+	}
 	homes := record.AgentHomes
 	if !slices.Contains(homes, p.agentHome) {
 		homes = append(homes, p.agentHome)
 	}
 	for _, home := range homes {
 		if path := extensionPath(home); ours(path, isExtension) {
-			steps = append(steps, remove(path))
+			files = append(files, remove(path))
 		}
 	}
 	if ours(p.binary, isBinary) {
@@ -380,15 +487,10 @@ func uninstall(dryRun bool, out, errOut io.Writer) int {
 			return err
 		}})
 	}
-	if len(settings)+len(steps)+len(stop)+len(last) == 0 { // release and unit go with stop
+	// The program and its record stay while anything else is left to undo.
+	groups = append(groups, off, files, last)
+	if len(slices.Concat(groups...)) == 0 {
 		fmt.Fprintln(out, "No había nada de aforo que quitar.")
 	}
-	// The program and its record stay while anything else is left to undo.
-	for _, group := range [][]step{settings, steps, stop, release, unit, last} {
-		if code := carryOut(group, dryRun, out, errOut); code != 0 {
-			fmt.Fprintln(errOut, "aforo: no terminé. Corrige lo de arriba y vuelve a correr: aforo desinstalar")
-			return code
-		}
-	}
-	return 0
+	return runSteps(groups, dryRun, "aforo desinstalar", out, errOut)
 }

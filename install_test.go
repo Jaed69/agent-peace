@@ -76,11 +76,11 @@ func TestInstallRoundTrip(t *testing.T) {
 	before := it.snapshot()
 
 	r := it.ok("instalar", "--dry-run")
-	if it.snapshot() != before || it.read(it.log) != "" || !strings.Contains(r.out, "max_concurrency") {
+	if it.snapshot() != before || it.read(it.log) != "" || !strings.Contains(r.out, "extensions/aforo.ts") {
 		t.Fatalf("dry run changed something: %s\n%s", r.out, it.snapshot())
 	}
 
-	it.ok("instalar")
+	it.everything()
 	binary := filepath.Join(it.home, ".local/bin/aforo")
 	self, _ := os.Executable()
 	if info, err := os.Lstat(binary); err != nil || info.Mode() != 0o755 || it.read(binary) != it.read(self) {
@@ -141,7 +141,7 @@ func TestInstalledCopyWorksAndUninstalls(t *testing.T) {
 func TestUninstallKeepsLaterEdits(t *testing.T) {
 	it := newInstallTest(t)
 	it.writeFile(it.settings(), subagentsJSON, 0o644)
-	it.ok("instalar")
+	it.everything()
 	edited := strings.Replace(it.read(it.settings()), `"background"`, `"task"`, 1)
 	it.writeFile(it.settings(), edited, 0o644)
 	it.ok("desinstalar")
@@ -154,7 +154,7 @@ func TestUninstallKeepsLaterEdits(t *testing.T) {
 func TestUninstallLeavesAValueTheUserChanged(t *testing.T) {
 	it := newInstallTest(t)
 	it.writeFile(it.settings(), subagentsJSON, 0o644)
-	it.ok("instalar")
+	it.everything()
 	it.writeFile(it.settings(), `{"max_concurrency": 6}`, 0o644)
 	it.ok("desinstalar")
 	if got := it.read(it.settings()); got != `{"max_concurrency": 6}` {
@@ -162,7 +162,7 @@ func TestUninstallLeavesAValueTheUserChanged(t *testing.T) {
 	}
 
 	// Reinstalling after the change must restore the new value, not the old one.
-	it.ok("instalar")
+	it.everything()
 	it.ok("instalar")
 	it.ok("desinstalar")
 	if got := it.read(it.settings()); !strings.Contains(got, `"max_concurrency": 6`) {
@@ -174,7 +174,7 @@ func TestMissingKeyAndMissingFile(t *testing.T) {
 	it := newInstallTest(t)
 	it.writeFile(it.settings(), "{\n  \"default_mode\": \"task\"\n}\n", 0o644)
 	it.config(`{"max_agents": 5}`)
-	it.ok("instalar")
+	it.everything()
 	if got := it.read(it.settings()); !strings.Contains(got, `"max_concurrency": 5`) {
 		t.Errorf("%s", got)
 	}
@@ -184,7 +184,7 @@ func TestMissingKeyAndMissingFile(t *testing.T) {
 	}
 
 	os.Remove(it.settings())
-	it.ok("instalar")
+	it.everything()
 	if got := it.read(it.settings()); got != "{\n  \"max_concurrency\": 5\n}\n" {
 		t.Errorf("%q", got)
 	}
@@ -208,7 +208,7 @@ func TestAgentHomeSelection(t *testing.T) {
 		if strings.HasSuffix(name, "HOME") || strings.HasSuffix(name, "DIR") {
 			it.env[name] = filepath.Join(it.home, want)
 		}
-		it.ok("instalar")
+		it.everything()
 		if !it.exists(want+"/extensions/aforo.ts") || !it.exists(want+"/subagents.json") {
 			t.Errorf("%s: not installed into %s", name, want)
 		}
@@ -231,9 +231,15 @@ func TestInstallRefusesBeforeChangingAnything(t *testing.T) {
 		{".config/systemd/user/aforo.service", "[Service]\n"},
 	} {
 		it := newInstallTest(t)
+		// What only `--todos` touches is looked at only then.
+		command := []string{"instalar"}
+		if strings.HasSuffix(c.path, "subagents.json") || strings.HasSuffix(c.path, ".service") {
+			it.ok("instalar")
+			command = []string{"activar", "--todos"}
+		}
 		it.writeFile(filepath.Join(it.home, c.path), c.content, 0o755)
 		before := it.snapshot()
-		r := it.aforo("instalar")
+		r := it.aforo(command...)
 		if r.code != 1 || it.snapshot() != before || it.read(it.log) != "" || !strings.Contains(r.errOut, filepath.Base(c.path)) {
 			t.Errorf("%s: %+v\n%s", c.path, r, it.snapshot())
 		}
@@ -248,7 +254,7 @@ func TestInstallNeverOpensCredentials(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	it.ok("instalar")
+	it.everything()
 	it.ok("desinstalar")
 }
 
@@ -289,7 +295,7 @@ func TestInstallStopsWhenAnEarlierWriteFails(t *testing.T) {
 			if err := os.Remove(path); err != nil {
 				t.Fatal(err)
 			}
-			it.ok("instalar")
+			it.everything()
 			it.ok("desinstalar")
 			if got := it.read(it.settings()); got != original {
 				t.Errorf("not restored: %q", got)

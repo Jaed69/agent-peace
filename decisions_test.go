@@ -249,7 +249,7 @@ esac
 func TestUninstallKeepsEverythingWhenSettingsCannotBeWritten(t *testing.T) { // S13
 	it := newInstallTest(t)
 	it.writeFile(it.settings(), subagentsJSON, 0o600)
-	it.ok("instalar")
+	it.everything()
 	installed := it.snapshot()
 	if err := os.Chmod(it.agentHome, 0o500); err != nil {
 		t.Fatal(err)

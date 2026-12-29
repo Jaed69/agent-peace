@@ -405,15 +405,19 @@ func TestDamagedCeilingRecordIsReported(t *testing.T) {
 
 func TestSlowStopAndRestartAreWaitedFor(t *testing.T) {
 	t.Parallel()
-	for _, command := range []string{"instalar", "desinstalar"} {
+	for _, command := range []string{"activar", "desinstalar"} {
 		t.Run(command, func(t *testing.T) {
 			t.Parallel()
 			it := newInstallTest(t)
+			args := []string{command}
 			if command == "desinstalar" {
+				it.everything()
+			} else {
 				it.ok("instalar")
+				args = append(args, "--todos")
 			}
 			it.script("systemctl", `case "$*" in *restart*|*"disable --now"*) exec sleep 11 ;; esac`+"\n")
-			it.ok(command)
+			it.ok(args...)
 		})
 	}
 }
