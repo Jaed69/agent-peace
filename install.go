@@ -215,11 +215,10 @@ func install(dryRun bool, out, errOut io.Writer) int {
 	}
 
 	unit := strings.ReplaceAll(unitTemplate, "{{AFORO}}", strings.ReplaceAll(p.binary, "%", "%%"))
-	// The record goes first, so that a half-done install can still be undone.
-	steps := put(p.record, recordData, 0o600)
-	steps = append(steps, put(p.binary, program, 0o755)...)
-	steps = append(steps, put(p.unit, []byte(unit), 0o644)...)
-	steps = append(steps, put(extensionPath(p.agentHome), extensionSource, 0o644)...)
+	files := put(p.binary, program, 0o755)
+	files = append(files, put(p.unit, []byte(unit), 0o644)...)
+	files = append(files, put(extensionPath(p.agentHome), extensionSource, 0o644)...)
+	var steps []step
 	if !has || string(current) != wanted {
 		o.set(concurrencyKey, json.RawMessage(wanted))
 		steps = append(steps, step{fmt.Sprintf("poner %s = %s en %s", concurrencyKey, wanted, settings), func() error {
@@ -230,11 +229,18 @@ func install(dryRun bool, out, errOut io.Writer) int {
 		}})
 	}
 	steps = append(steps, systemctl("daemon-reload"), systemctl("enable", "aforo.service"), systemctl("restart", "aforo.service"))
-	code := carryOut(steps, dryRun, out, errOut)
-	if code == 0 && !dryRun {
+	// The record goes first and alone: without it the original settings could not be
+	// restored. The settings only change once the files that need them are there.
+	for _, group := range [][]step{put(p.record, recordData, 0o600), files, steps} {
+		if code := carryOut(group, dryRun, out, errOut); code != 0 {
+			fmt.Fprintln(errOut, "aforo: no terminé. Corrige lo de arriba y vuelve a correr: aforo instalar")
+			return code
+		}
+	}
+	if !dryRun {
 		fmt.Fprintln(out, "Listo. Las sesiones nuevas de pi ya usan aforo; las abiertas, al reiniciarlas.")
 	}
-	return code
+	return 0
 }
 
 func remove(path string) step {

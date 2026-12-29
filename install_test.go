@@ -3,6 +3,7 @@ package main
 // S13: install and uninstall in a temporary HOME.
 
 import (
+	"errors"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -258,5 +259,41 @@ func TestUninstallWithoutInstall(t *testing.T) {
 	it.ok("desinstalar")
 	if it.snapshot() != before {
 		t.Errorf("%s", it.snapshot())
+	}
+}
+
+// The original value lives only in the record, so without it nothing may change.
+func TestInstallStopsWhenAnEarlierWriteFails(t *testing.T) {
+	const original = "{\n  \"max_concurrency\": 3\n}\n"
+	for name, blocked := range map[string]string{
+		"record":    ".local/state",
+		"extension": ".gentle-shell/agent/extensions",
+	} {
+		t.Run(name, func(t *testing.T) {
+			it := newInstallTest(t)
+			it.writeFile(it.settings(), original, 0o600)
+			path := filepath.Join(it.home, blocked)
+			if err := errors.Join(os.MkdirAll(filepath.Dir(path), 0o755), os.Mkdir(path, 0o555)); err != nil {
+				t.Fatal(err)
+			}
+			before := it.snapshot()
+			if r := it.aforo("instalar"); r.code == 0 || !strings.Contains(r.errOut, "aforo instalar") {
+				t.Errorf("%+v", r)
+			}
+			if got := it.read(it.settings()); got != original {
+				t.Errorf("settings changed: %q", got)
+			}
+			if name == "record" && it.snapshot() != before {
+				t.Error("something was written without a record")
+			}
+			if err := os.Remove(path); err != nil {
+				t.Fatal(err)
+			}
+			it.ok("instalar")
+			it.ok("desinstalar")
+			if got := it.read(it.settings()); got != original {
+				t.Errorf("not restored: %q", got)
+			}
+		})
 	}
 }
