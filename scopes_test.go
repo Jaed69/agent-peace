@@ -307,7 +307,8 @@ func TestUninstallTurnsEverythingOffFirst(t *testing.T) {
 	}
 }
 
-// S32: what was learned elsewhere is shown only when asked for.
+// S32, asked by the user: without a scope a command is about where it runs. What was
+// learned elsewhere is shown only when asked for.
 func TestAprendidoIsForThisProject(t *testing.T) {
 	s := newSandbox(t)
 	mine, other := s.project("mine"), s.project("other")
@@ -317,6 +318,16 @@ func TestAprendidoIsForThisProject(t *testing.T) {
 	}
 	if r := s.runFrom(mine, "aprendido", "--todos"); !strings.Contains(r.out, "npm test") {
 		t.Errorf("%s", r.out)
+	}
+	// Never silent about the rest: an empty list must not look like nothing was learned.
+	empty := s.project("empty")
+	for _, args := range [][]string{{"aprendido"}, {"aprendido", "--json"}} {
+		if r := s.runFrom(empty, args...); !strings.Contains(r.errOut, "2") || !strings.Contains(r.errOut, "aforo aprendido --todos") {
+			t.Errorf("%v: %+v", args, r)
+		}
+		if r := s.runFrom(empty, append(args, "--todos")...); r.errOut != "" {
+			t.Errorf("%v --todos: %+v", args, r)
+		}
 	}
 }
 

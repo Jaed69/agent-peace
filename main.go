@@ -125,6 +125,10 @@ func run(args []string, in io.Reader, out, errOut io.Writer) int {
 		}
 	case "aprendido":
 		list := learned(currentProject(), opts.flags["--todos"])
+		// The user asked for commands to be about where they run (S32); the rest is announced.
+		if others := len(learned("", true)) - len(list); others > 0 {
+			fmt.Fprintf(errOut, "aforo: solo esta carpeta; hay %d comando(s) aprendido(s) en otras: aforo aprendido --todos\n", others)
+		}
 		if opts.flags["--json"] {
 			printJSON(out, list)
 		} else {
