@@ -166,7 +166,7 @@ func TestExtraPatterns(t *testing.T) {
 func TestSlots(t *testing.T) {
 	s := newSandbox(t)
 	for _, c := range []struct{ totalKB, cores, want int }{
-		{8 * gb, 8, 1}, {16 * gb, 16, 2}, {thisLaptopKB, 16, 1}, {32 * gb, 16, 2}, {64 * gb, 32, 4}, {256 * gb, 128, 4},
+		{8 * gb, 4, 1}, {8 * gb, 8, 2}, {16 * gb, 16, 4}, {thisLaptopKB, 16, 4}, {32 * gb, 16, 4}, {64 * gb, 32, 4}, {256 * gb, 128, 4},
 	} {
 		s.idle(c.totalKB, c.cores)
 		if got := s.status().Heavy.Slots; got != c.want {
@@ -242,13 +242,13 @@ func TestContainersAreSeenAndNotCountedTwice(t *testing.T) {
 
 func TestTurns(t *testing.T) {
 	s := newSandbox(t)
-	m := s.idle(32*gb, 16) // 2 slots
+	m := s.idle(32*gb, 16)
 	if a := s.heavy("cargo build"); !a.Allowed {
 		t.Fatalf("%+v", a)
 	}
 	m.process(proc{pid: 10, argv: []string{"cargo", "build"}, start: 1001})
-	m.uptime(1002)
-	if a := s.heavy("npm test"); !a.Allowed || a.Running != 1 || a.Limit != 2 {
+	m.uptime(1011) // old enough to know what it takes
+	if a := s.heavy("npm test"); !a.Allowed || a.Running != 1 || a.Limit != 4 {
 		t.Errorf("%+v", a)
 	}
 	if a := s.heavy("npm test"); a.Allowed || a.Running != 2 || a.Reason == "" {

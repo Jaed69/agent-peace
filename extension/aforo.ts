@@ -102,7 +102,7 @@ function refusal(kind: string, answer: Answer | null) {
 	const { running = 0, limit = 0, reason = "", sibling = false } = answer ?? {};
 	const [es, en] = kind === "agente"
 		? [`no entra otro subagente ahora. Corren ${running} y el límite es ${limit}`, `No room for another subagent: ${running} running, limit ${limit}`]
-		: [`no hay turno para otro comando pesado. Hay ${running} en marcha y el límite es ${limit}`, `No turn for another heavy command: ${running} running, limit ${limit}`];
+		: [`no hay turno para otro comando pesado ahora (en marcha o por empezar: ${running})`, `No turn for another heavy command now (running or about to start: ${running})`];
 	const [why, todo, what] = sibling
 		? [
 			"el cupo lo tiene apartado otra llamada de este mismo mensaje, que no empieza hasta que se revisen todas, así que esperar no sirve",

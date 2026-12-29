@@ -1,6 +1,7 @@
 package main
 
 import (
+	"cmp"
 	"slices"
 	"strconv"
 	"strings"
@@ -14,10 +15,41 @@ type process struct {
 	pid, ppid int
 	comm      string
 	cpuTicks  int64 // user + system
-	start     int64 // ticks since boot
+	// childTicks is the CPU of the children that have ended and been waited for.
+	childTicks int64
+	start      int64 // ticks since boot
 }
 
 type processTable map[int]*process
+
+// byStart orders processes from the oldest.
+func byStart(a, b *process) int { return cmp.Or(cmp.Compare(a.start, b.start), a.pid-b.pid) }
+
+func (t processTable) children() map[int][]int {
+	children := map[int][]int{}
+	for _, p := range t {
+		children[p.ppid] = append(children[p.ppid], p.pid)
+	}
+	return children
+}
+
+// descendants adds to pids, which holds the roots, everything below them that
+// is not skipped.
+func descendants(children map[int][]int, pids []int, skip map[int]bool) []int {
+	seen := map[int]bool{}
+	for _, pid := range pids {
+		seen[pid] = true
+	}
+	for i := 0; i < len(pids); i++ {
+		for _, child := range children[pids[i]] {
+			if !skip[child] && !seen[child] {
+				seen[child] = true
+				pids = append(pids, child)
+			}
+		}
+	}
+	return pids
+}
 
 func (r *reader) processes() processTable {
 	table := processTable{}
@@ -41,6 +73,9 @@ func (r *reader) processes() processTable {
 		user, _ := strconv.ParseInt(fields[11], 10, 64)
 		system, _ := strconv.ParseInt(fields[12], 10, 64)
 		p.cpuTicks = user + system
+		user, _ = strconv.ParseInt(fields[13], 10, 64)
+		system, _ = strconv.ParseInt(fields[14], 10, 64)
+		p.childTicks = user + system
 		p.start, _ = strconv.ParseInt(fields[19], 10, 64)
 		table[pid] = p
 	}
@@ -88,23 +123,18 @@ func (r *reader) meanTreeMB(table processTable, roots []*process) int {
 	if len(roots) == 0 {
 		return 0
 	}
-	children := map[int][]int{}
 	isRoot := map[int]bool{}
-	for _, p := range table {
-		children[p.ppid] = append(children[p.ppid], p.pid)
-	}
 	var pids []int
 	for _, root := range roots {
 		isRoot[root.pid] = true
 		pids = append(pids, root.pid)
 	}
-	for i := 0; i < len(pids); i++ {
-		for _, child := range children[pids[i]] {
-			if !isRoot[child] {
-				pids = append(pids, child)
-			}
-		}
-	}
+	pids = descendants(table.children(), pids, isRoot)
+	return int(r.memoryKB(pids) / int64(len(roots)) / 1024)
+}
+
+// memoryKB is what these processes take together (Pss, else Rss).
+func (r *reader) memoryKB(pids []int) int64 {
 	// smaps_rollup walks the page tables, so read a few processes at once.
 	sizes := make([]int64, len(pids))
 	var wait sync.WaitGroup
@@ -128,5 +158,5 @@ func (r *reader) meanTreeMB(table processTable, roots []*process) int {
 	for _, size := range sizes {
 		total += size
 	}
-	return int(total / int64(len(roots)) / 1024)
+	return total
 }

@@ -123,6 +123,7 @@ func TestUninstallRetryStillDisablesTheService(t *testing.T) {
 // otherJobTookIt: two slots. A was approved first but is still in its light part,
 // so the job of B was matched to the approval of A. It returns both approvals.
 func otherJobTookIt(s *sandbox) (*machine, reply, reply) {
+	s.config(`{"heavy_slots": 2}`) // by cost, B would have to wait for A to start
 	m := s.idle(32*gb, 16)
 	first := s.heavy("npm ci && npm run build")
 	m.uptime(1001)

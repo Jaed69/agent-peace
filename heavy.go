@@ -702,20 +702,43 @@ func staysOn(argv []string) bool {
 	return false
 }
 
-// heavyJobs returns one process for each heavy job running on the machine,
-// containers included.
-func (r *reader) heavyJobs(table processTable, cfg config) []*process {
+// argvOf is the command line of a running process, word by word.
+func (r *reader) argvOf(pid int) []string {
+	argv := r.argv(pid)
+	// Programs that rewrite their title (npm) leave one string with spaces.
+	if len(argv) == 1 && strings.Contains(argv[0], " ") {
+		return strings.Fields(argv[0])
+	}
+	return argv
+}
+
+// inEngine reports a process of the container engine: its children are in a container.
+func inEngine(p *process) bool {
+	return strings.HasPrefix(p.comm, "containerd-shim") || p.comm == "dockerd" || p.comm == "buildkitd"
+}
+
+// heavyGroups are the running heavy jobs: on the host, docker clients, and the
+// work seen inside containers. Each list is in the order they started.
+type heavyGroups struct{ host, clients, contained []*process }
+
+// jobs returns one process for each job. `docker compose run` shows up twice,
+// the client and the work inside the container; they cannot be paired, so the
+// larger group counts.
+func (g heavyGroups) jobs() []*process {
+	if len(g.contained) > len(g.clients) {
+		return append(slices.Clone(g.host), g.contained...)
+	}
+	return append(slices.Clone(g.host), g.clients...)
+}
+
+func (r *reader) heavyGroups(table processTable, cfg config) (groups heavyGroups) {
 	kinds := map[int]jobKind{}
 	now := r.now()
 	for pid, p := range table {
 		if pid == os.Getpid() {
 			continue
 		}
-		argv := r.argv(pid)
-		// Programs that rewrite their title (npm) leave one string with spaces.
-		if len(argv) == 1 && strings.Contains(argv[0], " ") {
-			argv = strings.Fields(argv[0])
-		}
+		argv := r.argvOf(pid)
 		kind := classify(argv, cfg.ExtraHeavy, false, 0)
 		if kind == notHeavy {
 			continue
@@ -729,26 +752,26 @@ func (r *reader) heavyJobs(table processTable, cfg config) []*process {
 		}
 	}
 	isJob := func(p *process) bool { return kinds[p.pid] != notHeavy }
-	inContainer := func(p *process) bool {
-		return strings.HasPrefix(p.comm, "containerd-shim") || p.comm == "dockerd" || p.comm == "buildkitd"
-	}
-	var jobs, clients, contained []*process
 	for pid := range kinds {
 		p := table[pid]
 		switch {
 		case table.hasAncestor(p, isJob): // one job per process tree
-		case table.hasAncestor(p, inContainer):
-			contained = append(contained, p)
+		case table.hasAncestor(p, inEngine):
+			groups.contained = append(groups.contained, p)
 		case kinds[pid] == dockerJob:
-			clients = append(clients, p)
+			groups.clients = append(groups.clients, p)
 		default:
-			jobs = append(jobs, p)
+			groups.host = append(groups.host, p)
 		}
 	}
-	// `docker compose run` shows up twice: the client here and the work inside
-	// the container. They cannot be paired, so count the larger group.
-	if len(contained) > len(clients) {
-		return append(jobs, contained...)
+	for _, list := range [][]*process{groups.host, groups.clients, groups.contained} {
+		slices.SortFunc(list, byStart)
 	}
-	return append(jobs, clients...)
+	return groups
+}
+
+// heavyJobs returns one process for each heavy job running on the machine,
+// containers included.
+func (r *reader) heavyJobs(table processTable, cfg config) []*process {
+	return r.heavyGroups(table, cfg).jobs()
 }

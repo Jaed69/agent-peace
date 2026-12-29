@@ -55,7 +55,7 @@ func (b *book) reconcile(running []*process, now float64) {
 		return a.Expires <= now || a.Granted > now+1 // the second: left from another boot
 	})
 	running = slices.Clone(running)
-	slices.SortFunc(running, func(a, b *process) int { return int(a.start - b.start) })
+	slices.SortFunc(running, byStart)
 	used := b.Consumed
 	b.Consumed = nil
 	for _, p := range running {

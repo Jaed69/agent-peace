@@ -6,7 +6,8 @@ RAM, los núcleos y el estado del momento, así que sirve igual tras ampliar la 
 
 - **Reserva** memoria para el sistema y el escritorio.
 - **Subagentes**: deja empezar otro solo si cabe. Si no, el agente espera o sigue con otra cosa.
-- **Comandos pesados** (suites de tests completas, builds): se turnan.
+- **Comandos pesados** (suites de tests completas, builds): entra otro si lo que gastan los que ya
+  corren deja sitio.
 - **Techo de memoria** para los agentes: un servicio lo ajusta solo.
 
 ## Instalar
@@ -49,10 +50,28 @@ Compílalo para su procesador (`GOARCH=arm64` si es ARM). No funciona en Windows
 | Memoria libre | la disponible + lo que se ganaría comprimiendo en el zram libre. El swap en disco no cuenta |
 | Subagentes (en toda la máquina) | los que corren + los que caben, entre 1 y el menor de `max_agents` y la mitad de los núcleos. Un subagente es un `pi` cuyo padre directo es otro `pi` |
 | Frenos | presión de memoria, disco o CPU; CPU a 90 °C; batería bajo 15 % sin cargador. El primero siempre entra si queda 8 % de RAM |
-| Pesados a la vez | según memoria y núcleos, de 1 a 4. Sin ninguno en marcha, siempre se puede |
+| Pesados a la vez | por lo que gastan de verdad; ver abajo. Sin ninguno en marcha, siempre se puede |
 | Qué es pesado | suites completas y builds, también dentro de `docker run`, `exec` y `compose run`. Nombrarlos (`echo`, `grep`, `command -v`, `--help`) no cuenta |
 | Trabajos largos | dejan de ocupar turno a los 30 min; los que no terminan solos (`compose up` sin `-d`, `--watch`) a los 5 min |
 | Techo de los agentes | RAM − reserva − zram − sistema y Docker, entre 40 % y 85 %. Frena, nunca mata. Al parar, la unidad recupera el `MemoryHigh` y el peso de CPU que tenía |
+
+### Turnos de los comandos pesados
+
+Sin ningún comando pesado en marcha ni aprobado, siempre entra. Otro más entra solo si se cumple todo:
+
+1. No hay ningún permiso esperando a empezar, y cada trabajo en marcha lleva al menos 10 s (antes no
+   se sabe lo que gasta).
+2. Hay menos en marcha que la cuarta parte de los núcleos (mínimo 1, máximo 4).
+3. Memoria: lo libre efectivo menos la reserva alcanza para otro, calculado como 1,2 veces el mayor de
+   los que corren, y 2 GB como mínimo.
+4. CPU: los núcleos que usan ahora más otro tanto para el nuevo (mínimo 2) no pasan de los que hay.
+5. No hay ningún freno (presión de memoria, disco o CPU, temperatura, batería).
+
+El rechazo dice qué condición falta, con su número. La CPU se mide con dos lecturas separadas 0,1 s, y
+solo cuando hay otro en marcha y lo demás se cumple. La memoria de un trabajo es la de su árbol de
+procesos; la de un contenedor, la de su cgroup. `aforo` muestra, por cada trabajo en marcha, su nombre
+corto (sin argumentos), memoria y núcleos. Con `heavy_slots` en la configuración vuelve el cupo fijo:
+ese número a la vez, sin mirar el costo.
 
 Si el agente no puede empezar algo, la extensión reintenta durante 20 s (`AFORO_WAIT_MS`, en ms; con
 0 no espera) y luego lo rechaza con el motivo. Si lo único que estorba es otra llamada del mismo mensaje, lo rechaza al instante y pide
@@ -62,7 +81,8 @@ extensión avisa una vez por sesión cuando `aforo` no responde.
 
 El servicio duerme hasta que el kernel avisa de presión de memoria, o 30 s. No escribe en disco: solo
 anota en `$XDG_RUNTIME_DIR/aforo` (en memoria) lo que la unidad tenía antes, para devolverlo aunque
-el servicio muera. `aforo servicio --soltar` lo devuelve a mano y sale con 1 si no puede.
+el servicio muera. `aforo servicio --soltar` lo devuelve a mano y sale con 1 si no puede. Si ese
+registro está dañado, lo dice y no cambia nada: revisa los límites de la unidad y bórralo.
 `aforo estado` muestra cuánta memoria y CPU gasta él mismo.
 
 ## Ajustes
@@ -73,13 +93,14 @@ el servicio muera. `aforo servicio --soltar` lo devuelve a mano y sale con 1 si 
 {
   "max_agents": 8,
   "reserve_mb": 4096,
-  "heavy_slots": 1,
+  "heavy_slots": 2,
   "extra_heavy_patterns": ["make( -j\\d+)? release"],
   "agent_unit": "gentle-shell-server.service",
   "process_names": ["pi"]
 }
 ```
 
+`heavy_slots` es opcional: fija el cupo de comandos pesados en vez de decidirlo por el costo.
 Cada patrón se compara con el comienzo de cada orden. Un valor no válido se ignora con un aviso.
 Después de cambiar `max_agents`, vuelve a correr `aforo instalar`.
 
@@ -100,6 +121,9 @@ servicios del usuario (nada que detener) termina igual. Si su registro
 - No frena lo que ya está corriendo: solo decide qué empieza, y pone el techo de memoria.
 - Lo que lances tú en una terminal no pide permiso; solo se cuenta.
 - La extensión solo mira los primeros 16 KB de una orden.
+- Un trabajo que encarga su esfuerzo a un proceso aparte (el demonio de Gradle, `sccache`) parece más
+  barato de lo que es. Los frenos de presión siguen valiendo.
+- La medida de CPU es de 0,1 s: un trabajo en una pausa puede volver a apretar justo después.
 
 ## Probar
 

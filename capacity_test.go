@@ -264,7 +264,7 @@ func TestInvalidConfigWarnsAndUsesDefaults(t *testing.T) { // S11
 	r := s.aforo("estado", "--json")
 	var st summary
 	s.parse(r, &st)
-	if r.code != 0 || st.ReserveMB != 4096 || st.Agents.Limit != 4 || st.Heavy.Slots != 2 {
+	if r.code != 0 || st.ReserveMB != 4096 || st.Agents.Limit != 4 || st.Heavy.Slots != 4 {
 		t.Errorf("%+v %+v", r, st)
 	}
 	for _, key := range []string{"max_agents", "reserve_mb", "heavy_slots", "extra_heavy_patterns",

@@ -26,11 +26,12 @@ type agentReport struct {
 }
 
 type heavyReport struct {
-	Running int    `json:"running"`
-	Pending int    `json:"pending"`
-	Slots   int    `json:"slots"`
-	Allowed bool   `json:"allowed"`
-	Reason  string `json:"reason"`
+	Running int      `json:"running"`
+	Pending int      `json:"pending"`
+	Slots   int      `json:"slots"` // the most that may run at once
+	Allowed bool     `json:"allowed"`
+	Reason  string   `json:"reason"`
+	Jobs    []jobUse `json:"jobs"`
 }
 
 type serviceReport struct {
@@ -70,6 +71,10 @@ func status(cfg config) report {
 	approvals.Agent.reconcile(running, now)
 	jobs := r.heavyJobs(table, cfg)
 	approvals.Heavy.reconcile(jobs, now)
+	use := []jobUse{}
+	if len(jobs) > 0 {
+		use = r.measureJobs(cfg)
+	}
 
 	result := report{
 		TotalMB: s.totalMB, Cores: s.cores, ReserveMB: s.reserveMB, AvailableMB: s.availableMB,
@@ -80,13 +85,13 @@ func status(cfg config) report {
 		Temperature: s.temperature, Battery: s.battery,
 		Pressure:  map[string]float64{"memory": s.memoryPSI, "io": s.ioPSI, "cpu": s.cpuPSI},
 		Agents:    agentReport{Running: len(running), Pending: len(approvals.Agent.Approvals), Limit: limit, Max: agentCap(s, cfg), CostMB: costMB},
-		Heavy:     heavyReport{Running: len(jobs), Pending: len(approvals.Heavy.Approvals), Slots: heavySlots(s, cfg)},
+		Heavy:     heavyReport{Running: len(jobs), Pending: len(approvals.Heavy.Approvals), Slots: heavyMax(s, cfg), Jobs: use},
 		CeilingMB: ceilingMB(r, cfg),
 		Service:   r.serviceCost(table, now),
 	}
 	a, h := &result.Agents, &result.Heavy
 	a.Allowed, a.Reason = agentVerdict(s, cfg, a.Running+a.Pending, limit, costMB)
-	h.Allowed, h.Reason = heavyVerdict(h.Running+h.Pending, h.Slots)
+	h.Allowed, h.Reason, _ = heavyVerdict(s, cfg, heavyLoad{h.Running, h.Pending, youngest(jobs, now), use})
 	return result
 }
 
@@ -152,8 +157,12 @@ func (s report) text() string {
 	line("  Motivo: %s", a.Reason)
 	line("  Cada subagente se calcula en %s", gigabytes(a.CostMB))
 	h := s.Heavy
-	line("Comandos pesados: %d en marcha, %d por empezar, cupo %d → %s",
+	line("Comandos pesados: %d en marcha, %d por empezar, máximo %d → %s",
 		h.Running, h.Pending, h.Slots, verdict(h.Allowed, "puede empezar otro", "hay que esperar"))
+	line("  Motivo: %s", h.Reason)
+	for _, job := range h.Jobs {
+		line("  %s: %s, %.1f núcleos", job.Name, gigabytes(job.MemoryMB), job.Cores)
+	}
 	line("Techo de memoria para los agentes: %s", gigabytes(s.CeilingMB))
 	if c := s.Service; c != nil {
 		line("Servicio aforo: %.1f MB de memoria, %.3f %% de un núcleo (%.1f s de CPU desde que arrancó)",

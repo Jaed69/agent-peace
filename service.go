@@ -143,7 +143,11 @@ var errNoUnit = errors.New("la unidad ya no existe")
 var notFound = regexp.MustCompile(`Unit \S+ not found`)
 
 func runSystemctl(args ...string) error {
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	limit := 10 * time.Second
+	if args[0] == "restart" || args[0] == "disable" {
+		limit = 2 * time.Minute // stopping a unit may take its stop timeout, 90 s by default
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), limit)
 	defer cancel()
 	args = append([]string{"--user"}, args...)
 	cmd := exec.CommandContext(ctx, "systemctl", args...)
@@ -173,13 +177,24 @@ type limits struct {
 
 func limitsPath() string { return filepath.Join(stateDir(), "ceiling.json") }
 
-func readLimits() limits {
+// readLimits is empty only if there is no record. A damaged one is an error:
+// what the unit had is unknown, not "nothing was changed".
+func readLimits() (limits, error) {
 	var l limits
 	data, err := os.ReadFile(limitsPath())
-	if err != nil || json.Unmarshal(data, &l) != nil {
-		return limits{}
+	if errors.Is(err, fs.ErrNotExist) {
+		return l, nil
 	}
-	return l
+	if err == nil {
+		err = json.Unmarshal(data, &l)
+	}
+	if err == nil && (l.Unit == "" || l.High == "") {
+		err = errors.New("está incompleto")
+	}
+	if err != nil {
+		return limits{}, fmt.Errorf("%s está dañado (%w); revisa los límites de la unidad y bórralo", limitsPath(), err)
+	}
+	return l, nil
 }
 
 func (r *reader) limitsOf(unit, dir string) limits {
@@ -230,12 +245,14 @@ type ceiling struct {
 	configData []byte // to parse the config only when it changes
 	cfg        config
 
-	before limits // of the unit we changed; kept on file for a restart after a crash
-	lastMB int    // last value set, 0 to set it again
+	before   limits // of the unit we changed; kept on file for a restart after a crash
+	lastMB   int    // last value set, 0 to set it again
+	reported bool   // the damaged record, once
 }
 
 func newCeiling(warn io.Writer) *ceiling {
-	return &ceiling{r: newReader(), warn: warn, cfg: defaultConfig(), before: readLimits()}
+	before, _ := readLimits() // tick reports a damaged one
+	return &ceiling{r: newReader(), warn: warn, cfg: defaultConfig(), before: before}
 }
 
 func (c *ceiling) reloadConfig() {
@@ -266,12 +283,21 @@ func (c *ceiling) tick() {
 	if c.lastMB == 0 {
 		properties = append([]string{"CPUWeight=60"}, properties...)
 	}
+	saved, err := readLimits()
 	if c.before.Unit == "" {
-		c.before = c.r.limitsOf(c.cfg.AgentUnit, dir)
+		if err != nil {
+			// The unit may still hold our values: they are not what it had.
+			if !c.reported {
+				fmt.Fprintf(c.warn, "aforo: %v\n", err)
+				c.reported = true
+			}
+			return
+		}
+		c.before, c.reported = c.r.limitsOf(c.cfg.AgentUnit, dir), false
 	}
 	// Recorded first: what cannot be undone is not changed. Written only if the
 	// record is missing or differs (`--soltar` by hand removes it).
-	if readLimits() != c.before {
+	if err != nil || saved != c.before {
 		if err := saveLimits(c.before); err != nil {
 			fmt.Fprintf(c.warn, "aforo: no puedo anotar los límites anteriores: %v\n", err)
 			return
@@ -295,7 +321,13 @@ func (c *ceiling) release() bool {
 }
 
 // releaseCeiling undoes what a service that died left behind.
-func releaseCeiling() error { return restoreLimits(readLimits()) }
+func releaseCeiling() error {
+	before, err := readLimits()
+	if err != nil {
+		return err
+	}
+	return restoreLimits(before)
+}
 
 func serve(warn io.Writer) {
 	// Small on purpose: one thread of Go code and an eager collector.

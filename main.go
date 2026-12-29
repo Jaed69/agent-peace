@@ -13,7 +13,8 @@ import (
 
 const help = `aforo: cuánto trabajo aguanta esta máquina ahora mismo.
 
-  aforo [estado] [--json]   resumen de la máquina y los límites de este momento
+  aforo [estado] [--json]   resumen de la máquina, los límites de este momento y lo que
+                            gasta cada comando pesado en marcha
   aforo agente [--json]     ¿puede empezar otro subagente? (si dice sí, aparta el cupo)
   aforo pesado [--json]     ¿puede empezar este comando? (la orden va por la entrada estándar)
   aforo liberar ID          devuelve un permiso que ya no se usa (lo hace la extensión)

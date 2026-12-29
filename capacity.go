@@ -15,12 +15,16 @@ const (
 	minReserveMB = 2 * 1024
 	maxReserveMB = 8 * 1024
 
-	minAgentMB    = 600
-	headroomMB    = 400
-	firstAgentMB  = 1200
-	heavyMemoryMB = 6 * 1024
-	heavyCores    = 8
-	maxHeavySlots = 4
+	minAgentMB   = 600
+	headroomMB   = 400
+	firstAgentMB = 1200
+
+	// Heavy commands (S30).
+	coresPerHeavyJob = 4
+	maxHeavyJobs     = 4
+	settledSeconds   = 10       // until then nobody knows what a job takes
+	minJobMB         = 2 * 1024 // the least a new job is expected to take
+	minJobCores      = 2.0
 
 	// Pressure brakes: % of time waiting over the last 10 s, °C and % of battery.
 	memoryBrake      = 10.0
@@ -143,18 +147,59 @@ func agentVerdict(s snapshot, cfg config, used, limit, costMB int) (bool, string
 		gigabytes(s.effectiveMB), gigabytes(s.reserveMB), gigabytes(costMB))
 }
 
-func heavySlots(s snapshot, cfg config) int {
+// heavyMax is how many heavy commands may run at once: as configured, or else
+// as the cores allow, if what each one takes leaves room.
+func heavyMax(s snapshot, cfg config) int {
 	if cfg.HeavySlots > 0 {
 		return cfg.HeavySlots
 	}
-	return min(max(min((s.totalMB-s.reserveMB)/heavyMemoryMB, s.cores/heavyCores), 1), maxHeavySlots)
+	return min(max(s.cores/coresPerHeavyJob, 1), maxHeavyJobs)
 }
 
-func heavyVerdict(used, slots int) (bool, string) {
-	if used < slots {
-		return true, "hay turno"
+// heavyLoad is what already holds a heavy turn.
+type heavyLoad struct {
+	running, waiting int      // jobs, and approvals that nothing has started
+	youngest         float64  // seconds the newest job has been running
+	use              []jobUse // what the jobs take; nil if not measured
+}
+
+// heavyVerdict says whether one more heavy command may start, and why.
+// unmeasured: every other condition holds, so the jobs have to be measured.
+func heavyVerdict(s snapshot, cfg config, load heavyLoad) (allowed bool, reason string, unmeasured bool) {
+	used, limit := load.running+load.waiting, heavyMax(s, cfg)
+	no := func(format string, values ...any) (bool, string, bool) {
+		return false, fmt.Sprintf(format, values...), false
 	}
-	return false, fmt.Sprintf("no hay turno libre: %d comando(s) pesado(s) en marcha y cupo para %d", used, slots)
+	switch {
+	case used == 0 || cfg.HeavySlots > 0 && used < limit:
+		return true, "hay turno", false
+	case cfg.HeavySlots > 0:
+		return no("no hay turno libre: %d comando(s) pesado(s) en marcha y cupo para %d", used, limit)
+	case load.waiting > 0:
+		return no("hay %d comando(s) pesado(s) con permiso que aún no empieza(n)", load.waiting)
+	case load.youngest < settledSeconds:
+		return no("un trabajo pesado lleva %d s y hasta los %d s no se sabe lo que gasta", int(load.youngest), settledSeconds)
+	case load.running >= limit:
+		return no("ya hay %d en marcha, el máximo para %d núcleos", load.running, s.cores)
+	}
+	if found := brakes(s); len(found) > 0 {
+		return no("%s", join(found))
+	}
+	free, need, cores := s.effectiveMB-s.reserveMB, minJobMB, 0.0
+	for _, job := range load.use {
+		need = max(need, job.MemoryMB*6/5)
+		cores += job.Cores
+	}
+	if free < need {
+		return no("memoria: quedan %s libres sobre la reserva y otro trabajo puede pedir %s", gigabytes(max(free, 0)), gigabytes(need))
+	}
+	if load.use == nil {
+		return false, "falta medir lo que gastan los trabajos en marcha", true
+	}
+	if more := max(cores, minJobCores); cores+more > float64(s.cores) {
+		return no("CPU: lo que está en marcha usa %.1f núcleos y otro puede pedir %.1f, pero hay %d", cores, more, s.cores)
+	}
+	return true, "hay turno: queda memoria y CPU para otro", false
 }
 
 // ceilingMB is the MemoryHigh of the agents: the RAM minus the reserve and what

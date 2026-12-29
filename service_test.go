@@ -198,6 +198,16 @@ func TestReleaseOnly(t *testing.T) { // ExecStopPost
 	}
 }
 
+// refusedByKernel reports a kernel that does not let us register a trigger.
+func refusedByKernel(err error) bool {
+	for _, refused := range []error{syscall.EPERM, syscall.EACCES, syscall.EOPNOTSUPP} {
+		if errors.Is(err, refused) {
+			return true
+		}
+	}
+	return false
+}
+
 func TestPressureTriggerOnThisKernel(t *testing.T) { // S18
 	if _, err := os.Stat("/proc/pressure/memory"); err != nil {
 		t.Skip("no PSI on this kernel")
@@ -206,10 +216,8 @@ func TestPressureTriggerOnThisKernel(t *testing.T) { // S18
 		t.Error("a missing file must report an error")
 	}
 	events, err := pressureEvents("/proc/pressure/memory")
-	for _, refused := range []error{syscall.EPERM, syscall.EACCES, syscall.EINVAL, syscall.EOPNOTSUPP} {
-		if errors.Is(err, refused) {
-			t.Skipf("this kernel refuses the trigger: %v", err)
-		}
+	if refusedByKernel(err) {
+		t.Skipf("this kernel refuses the trigger: %v", err)
 	}
 	if err != nil || events == nil {
 		t.Fatalf("an unprivileged trigger must register: %v", err)
