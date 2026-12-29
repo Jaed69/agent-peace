@@ -253,8 +253,8 @@ func install(dryRun bool, out, errOut io.Writer) int {
 	code := runSteps(append([][]step{keep, files}, change...), dryRun, "aforo instalar", out, errOut)
 	if code == 0 && !dryRun {
 		fmt.Fprintln(out, "Listo. Las sesiones nuevas de pi ya tienen aforo; las abiertas, al reiniciarlas.")
-		if !on.Todos {
-			fmt.Fprintln(out, "Está apagado y no frena nada: enciéndelo con aforo activar --todos.")
+		if !on.Todos && len(on.Chats) == 0 && len(on.Projects) == 0 {
+			fmt.Fprintln(out, "Está apagado y no frena nada: enciéndelo con aforo activar (este chat), --proyecto o --todos.")
 		}
 	}
 	return code
@@ -446,6 +446,7 @@ func deactivateEverything(cfg config, out, errOut io.Writer) int {
 		return code
 	}
 	fmt.Fprintln(out, "aforo apagado en todo.")
+	sayStillOn(out, 0, cfg)
 	return 0
 }
 

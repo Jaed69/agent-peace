@@ -415,7 +415,7 @@ func TestAprendidoListsWhatItKnows(t *testing.T) {
 		EstimateMB     int     `json:"estimate_mb"`
 		EstimateCores  float64 `json:"estimate_cores"`
 	}
-	s.parse(s.aforo("aprendido", "--json"), &list)
+	s.parse(s.runFrom(dir, "aprendido", "--json"), &list)
 	if len(list) != 1 || list[0].Runs != 2 || list[0].EstimateMB != 3600 || list[0].EstimateCores != 7.2 {
 		t.Errorf("%+v", list)
 	}

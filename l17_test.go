@@ -51,7 +51,7 @@ func TestFewSamplesNeverLowerTheUnknownRule(t *testing.T) {
 	if a := s.heavyIn(dir, "npm test"); a.Allowed || !strings.Contains(a.Reason, "2.0 GB") {
 		t.Errorf("as unknown: %+v", a)
 	}
-	if r := s.aforo("aprendido"); !strings.Contains(r.out, "pocas muestras") || !strings.Contains(r.out, "2.0 GB") {
+	if r := s.runFrom(dir, "aprendido"); !strings.Contains(r.out, "pocas muestras") || !strings.Contains(r.out, "2.0 GB") {
 		t.Errorf("%s", r.out)
 	}
 	// What it did see still counts if it is more.

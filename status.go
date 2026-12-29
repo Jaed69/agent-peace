@@ -63,8 +63,8 @@ type report struct {
 	OnProblem      string             `json:"on_problem,omitempty"`
 }
 
-// status reads everything and changes nothing.
-func status(cfg config) report {
+// status reads everything and changes nothing. from is who asks, if it says.
+func status(cfg config, from int) report {
 	r := newReader()
 	s := measure(r, cfg)
 	table := r.processes()
@@ -93,8 +93,8 @@ func status(cfg config) report {
 		CeilingMB: ceilingMB(r, cfg),
 		Service:   r.serviceCost(table, now),
 	}
-	on, err := readSwitches()
-	result.On = onReport{on.Todos}
+	on, err := r.whereOn(from, cfg)
+	result.On = on
 	if err != nil {
 		result.OnProblem = err.Error()
 	}

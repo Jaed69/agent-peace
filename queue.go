@@ -41,12 +41,15 @@ func (b *book) leave(id string) {
 	b.Queue = slices.DeleteFunc(b.Queue, func(t ticket) bool { return t.ID == id })
 }
 
-// chatOf is the chat a process belongs to: the topmost agent above it, or 0 if
-// it is not an agent.
+// chatOf is the chat a process belongs to: the topmost agent at or above it, or
+// 0 if there is none.
 func (t processTable) chatOf(pid int, names []string) int {
 	chat, seen := 0, map[int]bool{}
-	for p := t[pid]; p != nil && isAgent(p, names) && !seen[p.pid]; p = t[p.ppid] {
-		chat, seen[p.pid] = p.pid, true
+	for p := t[pid]; p != nil && !seen[p.pid]; p = t[p.ppid] {
+		if isAgent(p, names) {
+			chat = p.pid
+		}
+		seen[p.pid] = true
 	}
 	return chat
 }

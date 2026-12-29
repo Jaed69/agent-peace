@@ -20,10 +20,11 @@ const help = `aforo: cuánto trabajo aguanta esta máquina ahora mismo.
   aforo pesado [--json]     ¿puede empezar este comando? (la orden va por la entrada estándar)
                             Quien espera va por orden. La extensión añade --turno (su sitio),
                             --chat y --mantener (permisos que aún tiene).
-  aforo aprendido [--json]  lo que ha aprendido que gasta cada comando pesado
+  aforo aprendido [--todos] [--json]  lo que ha aprendido de cada comando pesado de esta
+                            carpeta; con --todos, de todos los proyectos
   aforo liberar ID          devuelve un permiso que ya no se usa (lo hace la extensión)
-  aforo activar --todos     enciende el servicio y max_concurrency
-  aforo apagar --todos      los devuelve como estaban
+  aforo activar [--proyecto|--todos]  enciende aforo en este chat, en esta carpeta o en todo
+  aforo apagar [--proyecto|--todos]   lo apaga donde se diga (/aforo ... hace lo mismo en un chat)
   aforo servicio [--soltar] ajusta el techo de memoria de los agentes (lo corre systemd);
                             --soltar devuelve los límites anteriores (sale con 1 si no puede)
   aforo instalar [--dry-run]     instala para tu usuario, sin root y apagado
@@ -36,12 +37,12 @@ Ajustes opcionales en ~/.config/aforo/config.json.
 
 // options accepted by each command.
 var commands = map[string][]string{
-	"estado":      {"--json"},
+	"estado":      {"--json", "--chat"},
 	"agente":      {"--json", "--mantener", "--turno", "--chat"},
 	"pesado":      {"--json", "--mantener", "--turno", "--chat"},
-	"aprendido":   {"--json"},
-	"activar":     {"--todos"},
-	"apagar":      {"--todos"},
+	"aprendido":   {"--json", "--todos"},
+	"activar":     {"--proyecto", "--todos", "--chat"},
+	"apagar":      {"--proyecto", "--todos", "--chat"},
 	"servicio":    {"--soltar"},
 	"instalar":    {"--dry-run"},
 	"desinstalar": {"--dry-run"},
@@ -95,6 +96,10 @@ func run(args []string, in io.Reader, out, errOut io.Writer) int {
 			}
 		}
 	}
+	if opts.flags["--proyecto"] && opts.flags["--todos"] {
+		known = false
+		args = []string{"--proyecto", "--todos"}
+	}
 	if !known {
 		fmt.Fprintf(errOut, "aforo: no entiendo %q. Mira: aforo ayuda\n", strings.Join(append([]string{command}, args...), " "))
 		return 2
@@ -102,7 +107,7 @@ func run(args []string, in io.Reader, out, errOut io.Writer) int {
 
 	switch command {
 	case "estado":
-		s := status(loadConfig(errOut))
+		s := status(loadConfig(errOut), opts.asker.chat)
 		if opts.flags["--json"] {
 			printJSON(out, s)
 		} else {
@@ -119,10 +124,11 @@ func run(args []string, in io.Reader, out, errOut io.Writer) int {
 			return 1
 		}
 	case "aprendido":
+		list := learned(currentProject(), opts.flags["--todos"])
 		if opts.flags["--json"] {
-			printJSON(out, learned())
+			printJSON(out, list)
 		} else {
-			printLearned(out, learned())
+			printLearned(out, list)
 		}
 	case "activar", "apagar":
 		return toggle(command == "activar", opts, out, errOut)

@@ -129,6 +129,8 @@ func (l *ledger) watch(approval, project string, labels []string, now float64) {
 	if len(labels) == 0 || project == "" {
 		return
 	}
+	// The service empties the list; where there is none, age does.
+	l.Watch = slices.DeleteFunc(l.Watch, func(w watched) bool { return now-w.Granted > jobSeconds })
 	l.Watch = append(l.Watch, watched{Approval: approval, Project: project, Label: labels[0], Waiting: labels, Granted: now})
 	l.Watch = l.Watch[max(0, len(l.Watch)-maxWatched):]
 }
@@ -406,10 +408,14 @@ type known struct {
 	FewSamples    bool    `json:"few_samples,omitempty"` // the estimate is at least that of an unknown command
 }
 
-func learned() []known {
+// learned lists what is known of project, or of every one.
+func learned(project string, every bool) []known {
 	history := readHistory()
 	list := []known{}
 	for _, r := range history {
+		if !every && r.Project != project {
+			continue
+		}
 		i := slices.IndexFunc(list, func(k known) bool { return k.Label == r.Label && k.Project == r.Project })
 		if i < 0 {
 			e, _ := estimateFor(history, r.Project, r.Label)
@@ -428,7 +434,8 @@ func learned() []known {
 
 func printLearned(out io.Writer, list []known) {
 	if len(list) == 0 {
-		fmt.Fprintln(out, "aforo todavía no ha aprendido nada: aprende de los comandos pesados que aprueba, con el servicio en marcha.")
+		fmt.Fprintln(out, "aforo todavía no ha aprendido nada aquí: aprende de los comandos pesados que aprueba "+
+			"mientras está encendido en todo (--todos). Lo de otras carpetas: aforo aprendido --todos")
 		return
 	}
 	here := currentProject()
