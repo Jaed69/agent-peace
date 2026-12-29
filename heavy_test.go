@@ -1,0 +1,265 @@
+package main
+
+// S8: heavy commands take turns.
+
+import (
+	"path/filepath"
+	"testing"
+)
+
+var heavyCommands = []string{
+	"pytest",
+	"pytest -q -x",
+	"pytest -n 4 tests/unit",
+	"pytest -nauto tests/test_a.py",
+	"pytest --numprocesses=2 -k one",
+	"pytest -m slow",
+	"python3 -m pytest",
+	".venv/bin/pytest -q",
+	"cd api && uv run pytest -q 2>&1 | tail -20",
+	"FOO=1 timeout 600 pytest > out.log",
+	"pytest >out.log 2>&1",
+	"docker compose run --rm pruebas",
+	"docker compose -f a.yml -p x run -T --rm -e A=1 tests",
+	"docker-compose run test pytest tests/x.py",
+	"docker compose run --rm web pytest",
+	"docker exec -it api pytest -n auto",
+	"docker build -t x .",
+	"docker buildx build .",
+	"docker --context x compose build api",
+	"docker compose up -d --build",
+	"cargo build --release",
+	"cargo +nightly test",
+	"go test ./...",
+	"go test -race ./...",
+	"npm test",
+	"npm run build",
+	"pnpm build",
+	"pnpm --filter web run test",
+	"yarn workspace web build",
+	"bun run build",
+	"npm --prefix web run build",
+	"npx playwright test",
+	"pnpm exec playwright test e2e/a.spec.ts",
+	"playwright test",
+	"mvn -q clean package",
+	"./mvnw verify",
+	"gradle build",
+	"./gradlew :app:assembleDebug",
+	"echo start; cargo build",
+	"bash -lc 'cd x && cargo test'",
+	"echo $(pytest -q)",
+	"x=`npm test`",
+	"if true; then npm run build; fi",
+	"cargo \\\n  build",
+	"(cd x && go test ./...)",
+	"cat <<EOF > notes\nhello\nEOF\nnpm test",
+	"sudo -u ci nice -n 10 cargo build",
+	"env -u X CI=1 xvfb-run -a npm test",
+	"uvx pytest",
+	"uvx --with pytest-xdist pytest -n 4",
+	"cargo t",
+	"cargo +nightly b --release",
+	"npm run test:unit",
+	"pnpm run test:e2e",
+	"yarn test:unit",
+	"npm test -- --help",
+	"command pytest",
+	"docker run --rm -v /src:/app -w /app python:3.12 pytest",
+	"docker container run rust:1 cargo test",
+	"docker run --rm img sh -c 'npm test'",
+	"docker run --entrypoint pytest img -n 4",
+	"case $1 in a) cargo build;; esac",
+	"case x in\n  a|b) ls;;\n  *) npm test\nesac",
+	"case x in (a) ls ;& b) go test ./... ;; esac && echo ok",
+}
+
+var lightCommands = []string{
+	"ls -la",
+	"pytest tests/test_a.py",
+	"pytest -q tests/unit/test_x.py::test_y",
+	"pytest -k login",
+	"pytest -xk login",
+	"pytest --tb short tests/a.py",
+	"pytest --version",
+	"pip install pytest",
+	"echo pytest -n 4",
+	"echo 'cargo build'",
+	`echo "run; npm test"`,
+	"grep -rn 'docker build' .",
+	"rg 'go test ./...' src",
+	"git commit -m 'cargo build fixed; npm run build'",
+	"git commit -m \"$(cat <<'EOF'\nfix\n\ncargo build\nnpm test\nEOF\n)\"",
+	"cat <<'EOF' > run.sh\npytest -n 8\ndocker build .\nEOF",
+	"cat <<-EOF\n\tcargo build\n\tEOF\ntrue",
+	"true # then cargo build",
+	"# npm test\nls",
+	"docker compose run --rm web python manage.py shell",
+	"docker compose up -d",
+	"docker ps",
+	"docker compose logs tests",
+	"cargo fmt",
+	"go test ./pkg/auth",
+	"npm install",
+	"npm run lint",
+	"npm run build-docs",
+	"playwright codegen",
+	"mvn --version",
+	"gradle tasks",
+	"cat build/test",
+	"ssh host 'cargo build'",
+	"bash scripts/test.sh",
+	"man pytest",
+	"uvx ruff check",
+	"cargo tree",
+	"cargo test -h",
+	"npm run testing",
+	"docker run --name pytest postgres:17",
+	"docker run -v /data:/pytest img ls",
+	"docker run --rm img grep pytest setup.cfg",
+	"command -v cargo && cargo --version",
+	"type pytest; which npm",
+	"case $x in cargo) echo build;; esac",
+	"case $x in\n  *build*|go\\ test) echo $x ;;\nesac",
+	"",
+}
+
+func TestHeavyPositives(t *testing.T) {
+	s := newSandbox(t)
+	s.idle(16*gb, 16)
+	for _, command := range heavyCommands {
+		if !s.heavy(command).Heavy {
+			t.Errorf("not heavy: %q", command)
+		}
+	}
+}
+
+func TestLightCommandsAreAllowedAndLeaveNoApproval(t *testing.T) {
+	s := newSandbox(t)
+	s.idle(16*gb, 16)
+	for _, command := range lightCommands {
+		if a := s.heavy(command); a.Heavy || !a.Allowed {
+			t.Errorf("%q: %+v", command, a)
+		}
+	}
+	if matches, _ := filepath.Glob(filepath.Join(s.run, "*")); len(matches) != 0 {
+		t.Errorf("state written: %v", matches)
+	}
+}
+
+func TestExtraPatterns(t *testing.T) {
+	s := newSandbox(t)
+	s.idle(16*gb, 16)
+	s.config(`{"extra_heavy_patterns": ["make( -j\\d+)? release", "python manage.py test"]}`)
+	for _, command := range []string{"make release", "cd x && make -j8 release", "python manage.py test", "cargo build"} {
+		if !s.heavy(command).Heavy {
+			t.Errorf("not heavy: %q", command)
+		}
+	}
+	for _, command := range []string{"make docs", "echo make release"} {
+		if s.heavy(command).Heavy {
+			t.Errorf("heavy: %q", command)
+		}
+	}
+}
+
+func TestSlots(t *testing.T) {
+	s := newSandbox(t)
+	for _, c := range []struct{ totalKB, cores, want int }{
+		{8 * gb, 8, 1}, {16 * gb, 16, 2}, {thisLaptopKB, 16, 1}, {32 * gb, 16, 2}, {64 * gb, 32, 4}, {256 * gb, 128, 4},
+	} {
+		s.idle(c.totalKB, c.cores)
+		if got := s.status().Heavy.Slots; got != c.want {
+			t.Errorf("%+v: %d slots", c, got)
+		}
+	}
+	s.config(`{"heavy_slots": 3}`)
+	s.idle(8*gb, 4)
+	if got := s.status().Heavy.Slots; got != 3 {
+		t.Errorf("configured: %d", got)
+	}
+}
+
+func TestOneJobPerTree(t *testing.T) {
+	s := newSandbox(t)
+	m := s.idle(32*gb, 16)
+	m.process(proc{pid: 10, argv: []string{"/usr/bin/python3", "/v/bin/pytest", "-n", "4"}})
+	worker := []string{"/usr/bin/python3", "-u", "-c", "import sys;exec(eval(sys.stdin.readline()))"}
+	for pid := 11; pid < 15; pid++ {
+		m.process(proc{pid: pid, ppid: 10, argv: worker})
+	}
+	m.process(proc{pid: 15, ppid: 11, argv: []string{"pytest", "-n", "2"}})
+	if got := s.status().Heavy.Running; got != 1 {
+		t.Errorf("%d jobs", got)
+	}
+}
+
+func TestShellsTextAndAforoDoNotCount(t *testing.T) {
+	s := newSandbox(t)
+	m := s.idle(32*gb, 16)
+	for pid, argv := range [][]string{
+		{"/bin/bash", "-c", "pytest -n 4"},
+		{"sh", "-c", "cargo build"},
+		{"grep", "cargo build"},
+		{"/h/.local/bin/aforo", "pesado"},
+		{"vim", "pytest"},
+	} {
+		m.process(proc{pid: pid + 10, argv: argv})
+	}
+	if got := s.status().Heavy.Running; got != 0 {
+		t.Errorf("%d jobs", got)
+	}
+}
+
+func TestHowRealProcessesLook(t *testing.T) {
+	s := newSandbox(t)
+	m := s.idle(32*gb, 16)
+	m.process(proc{pid: 10, comm: "npm run build", argv: []string{"npm run build"}})
+	m.process(proc{pid: 11, argv: []string{"node", "/usr/lib/node_modules/npm/bin/npm-cli.js", "test"}})
+	m.process(proc{pid: 12, argv: []string{"/home/x/.cargo/bin/cargo", "build"}})
+	m.process(proc{pid: 13, argv: []string{"node", "/p/node_modules/@playwright/test/cli.js", "test"}})
+	m.process(proc{pid: 14, argv: []string{"java", "-classpath", "g.jar", "org.gradle.wrapper.GradleWrapperMain", "build"}})
+	if got := s.status().Heavy.Running; got != 5 {
+		t.Errorf("%d jobs", got)
+	}
+}
+
+func TestContainersAreSeenAndNotCountedTwice(t *testing.T) {
+	s := newSandbox(t)
+	shim := proc{pid: 20, comm: "containerd-shim", argv: []string{"/usr/bin/containerd-shim-runc-v2"}}
+	m := s.idle(32*gb, 16)
+	m.process(shim)
+	m.process(proc{pid: 21, ppid: 20, argv: []string{"cargo", "test"}})
+	if got := s.status().Heavy.Running; got != 1 {
+		t.Errorf("job inside a container: %d", got)
+	}
+	m.process(proc{pid: 10, argv: []string{"docker", "compose", "run", "pruebas"}})
+	m.process(proc{pid: 11, ppid: 10, argv: []string{"/usr/libexec/docker/cli-plugins/docker-compose", "compose", "run", "pruebas"}})
+	if got := s.status().Heavy.Running; got != 1 {
+		t.Errorf("docker client and its container are one job: %d", got)
+	}
+}
+
+func TestTurns(t *testing.T) {
+	s := newSandbox(t)
+	m := s.idle(32*gb, 16) // 2 slots
+	if a := s.heavy("cargo build"); !a.Allowed {
+		t.Fatalf("%+v", a)
+	}
+	m.process(proc{pid: 10, argv: []string{"cargo", "build"}, start: 1001})
+	m.uptime(1002)
+	if a := s.heavy("npm test"); !a.Allowed || a.Running != 1 || a.Limit != 2 {
+		t.Errorf("%+v", a)
+	}
+	if a := s.heavy("npm test"); a.Allowed || a.Running != 2 || a.Reason == "" {
+		t.Errorf("%+v", a)
+	}
+}
+
+func TestWithNothingRunningItIsAlwaysAllowed(t *testing.T) {
+	s := newSandbox(t)
+	s.machine(4*gb, 2, 100*mb).pressure("memory", 99)
+	if first, second := s.heavy("cargo build"), s.heavy("cargo build"); !first.Allowed || second.Allowed {
+		t.Errorf("%+v %+v", first, second)
+	}
+}

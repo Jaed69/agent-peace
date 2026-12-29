@@ -1,0 +1,132 @@
+package main
+
+import (
+	"slices"
+	"strconv"
+	"strings"
+	"sync"
+)
+
+// USER_HZ: the unit of the times in /proc/PID/stat, fixed at 100 by the kernel ABI.
+const ticksPerSecond = 100
+
+type process struct {
+	pid, ppid int
+	comm      string
+	cpuTicks  int64 // user + system
+	start     int64 // ticks since boot
+}
+
+type processTable map[int]*process
+
+func (r *reader) processes() processTable {
+	table := processTable{}
+	for _, name := range r.list("proc") {
+		pid, err := strconv.Atoi(name)
+		if err != nil {
+			continue
+		}
+		stat := string(r.read("proc/" + name + "/stat"))
+		// "pid (comm) state ppid ...": comm may contain spaces and parentheses.
+		open, end := strings.IndexByte(stat, '('), strings.LastIndexByte(stat, ')')
+		if open < 0 || end < open {
+			continue
+		}
+		fields := strings.Fields(stat[end+1:])
+		if len(fields) < 20 {
+			continue
+		}
+		p := &process{pid: pid, comm: stat[open+1 : end]}
+		p.ppid, _ = strconv.Atoi(fields[1])
+		user, _ := strconv.ParseInt(fields[11], 10, 64)
+		system, _ := strconv.ParseInt(fields[12], 10, 64)
+		p.cpuTicks = user + system
+		p.start, _ = strconv.ParseInt(fields[19], 10, 64)
+		table[pid] = p
+	}
+	return table
+}
+
+func (r *reader) argv(pid int) []string {
+	data := strings.TrimRight(string(r.read("proc/"+strconv.Itoa(pid)+"/cmdline")), "\x00")
+	if data == "" {
+		return nil
+	}
+	return strings.Split(data, "\x00")
+}
+
+// hasAncestor reports whether any parent, grandparent... satisfies is.
+func (t processTable) hasAncestor(p *process, is func(*process) bool) bool {
+	seen := map[int]bool{p.pid: true}
+	for parent := t[p.ppid]; parent != nil && !seen[parent.pid]; parent = t[parent.ppid] {
+		if is(parent) {
+			return true
+		}
+		seen[parent.pid] = true
+	}
+	return false
+}
+
+// subagents are agent processes whose parent is one too. A `pi` started by a
+// command of a chat (through a shell) is not a subagent.
+func (t processTable) subagents(names []string) []*process {
+	isAgent := func(p *process) bool {
+		return slices.ContainsFunc(names, func(name string) bool { return p.comm == name[:min(len(name), 15)] })
+	}
+	var found []*process
+	for _, p := range t {
+		if parent := t[p.ppid]; isAgent(p) && parent != nil && isAgent(parent) {
+			found = append(found, p)
+		}
+	}
+	return found
+}
+
+// meanTreeMB is the average memory of each root with its descendants. A root
+// below another root is counted only in its own tree.
+func (r *reader) meanTreeMB(table processTable, roots []*process) int {
+	if len(roots) == 0 {
+		return 0
+	}
+	children := map[int][]int{}
+	isRoot := map[int]bool{}
+	for _, p := range table {
+		children[p.ppid] = append(children[p.ppid], p.pid)
+	}
+	var pids []int
+	for _, root := range roots {
+		isRoot[root.pid] = true
+		pids = append(pids, root.pid)
+	}
+	for i := 0; i < len(pids); i++ {
+		for _, child := range children[pids[i]] {
+			if !isRoot[child] {
+				pids = append(pids, child)
+			}
+		}
+	}
+	// smaps_rollup walks the page tables, so read a few processes at once.
+	sizes := make([]int64, len(pids))
+	var wait sync.WaitGroup
+	slots := make(chan struct{}, 8)
+	for i, pid := range pids {
+		wait.Add(1)
+		slots <- struct{}{}
+		go func() {
+			defer func() { <-slots; wait.Done() }()
+			own := &reader{root: r.root}
+			dir := "proc/" + strconv.Itoa(pid)
+			size, ok := own.keyed(dir + "/smaps_rollup")["Pss"]
+			if !ok {
+				size = own.keyed(dir + "/status")["VmRSS"]
+			}
+			sizes[i] = size
+		}()
+	}
+	wait.Wait()
+	var total int64
+	for _, size := range sizes {
+		total += size
+	}
+	return int(total / int64(len(roots)) / 1024)
+}

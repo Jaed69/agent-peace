@@ -1,0 +1,262 @@
+package main
+
+// S13: install and uninstall in a temporary HOME.
+
+import (
+	"io/fs"
+	"os"
+	"path/filepath"
+	"strings"
+	"syscall"
+	"testing"
+)
+
+const subagentsJSON = `{
+  "default_mode": "background",
+  "max_concurrency": 3,
+  "model_profiles": {
+    "worker": {"model": "x/y"}
+  }
+}
+`
+
+type installTest struct {
+	*sandbox
+	agentHome, log string
+}
+
+func newInstallTest(t *testing.T) *installTest {
+	s := newSandbox(t)
+	it := &installTest{sandbox: s, agentHome: filepath.Join(s.home, ".gentle-shell/agent"), log: filepath.Join(s.tmp, "systemctl.log")}
+	s.script("systemctl", `echo "$@" >> "`+it.log+`"`+"\n")
+	if err := os.MkdirAll(it.agentHome, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	return it
+}
+
+func (it *installTest) settings() string { return filepath.Join(it.agentHome, "subagents.json") }
+
+func (it *installTest) ok(args ...string) result {
+	it.t.Helper()
+	r := it.aforo(args...)
+	if r.code != 0 {
+		it.t.Fatalf("%v: %+v", args, r)
+	}
+	return r
+}
+
+// snapshot lists every file under HOME with its mode and content.
+func (it *installTest) snapshot() string {
+	var list strings.Builder
+	_ = filepath.WalkDir(it.home, func(path string, entry fs.DirEntry, err error) error {
+		if err != nil || entry.IsDir() {
+			return err
+		}
+		info, _ := entry.Info()
+		list.WriteString(path + " " + info.Mode().String() + " ")
+		if info.Mode().IsRegular() {
+			list.WriteString(it.read(path))
+		}
+		list.WriteString("\n")
+		return nil
+	})
+	return list.String()
+}
+
+func (it *installTest) exists(path string) bool {
+	_, err := os.Lstat(filepath.Join(it.home, path))
+	return err == nil
+}
+
+func TestInstallRoundTrip(t *testing.T) {
+	it := newInstallTest(t)
+	it.writeFile(it.settings(), subagentsJSON, 0o600)
+	before := it.snapshot()
+
+	r := it.ok("instalar", "--dry-run")
+	if it.snapshot() != before || it.read(it.log) != "" || !strings.Contains(r.out, "max_concurrency") {
+		t.Fatalf("dry run changed something: %s\n%s", r.out, it.snapshot())
+	}
+
+	it.ok("instalar")
+	binary := filepath.Join(it.home, ".local/bin/aforo")
+	self, _ := os.Executable()
+	if info, err := os.Lstat(binary); err != nil || info.Mode() != 0o755 || it.read(binary) != it.read(self) {
+		t.Errorf("binary: %v %v", info, err)
+	}
+	unit := it.read(filepath.Join(it.home, ".config/systemd/user/aforo.service"))
+	for _, line := range []string{`ExecStart="` + binary + `" servicio`, `ExecStopPost=-"` + binary + `" servicio --soltar`, "WantedBy=default.target"} {
+		if !strings.Contains(unit, line) {
+			t.Errorf("unit lacks %q:\n%s", line, unit)
+		}
+	}
+	embedded, _ := os.ReadFile("extension/aforo.ts")
+	if got := it.read(filepath.Join(it.agentHome, "extensions/aforo.ts")); got == "" || got != string(embedded) {
+		t.Error("extension not written")
+	}
+	want := strings.Replace(subagentsJSON, `"max_concurrency": 3`, `"max_concurrency": 8`, 1)
+	if got := it.read(it.settings()); got != want {
+		t.Errorf("subagents.json:\n%s", got)
+	}
+	if info, _ := os.Stat(it.settings()); info.Mode().Perm() != 0o600 {
+		t.Errorf("mode %v", info.Mode())
+	}
+	for _, call := range []string{"--user daemon-reload", "--user enable aforo.service", "--user restart aforo.service"} {
+		if !strings.Contains(it.read(it.log), call) {
+			t.Errorf("missing %q in %q", call, it.read(it.log))
+		}
+	}
+
+	installed := it.snapshot()
+	it.ok("instalar")
+	if it.snapshot() != installed {
+		t.Errorf("not idempotent:\n%s", it.snapshot())
+	}
+
+	r = it.ok("desinstalar", "--dry-run")
+	if it.snapshot() != installed || !strings.Contains(r.out, "max_concurrency") {
+		t.Errorf("dry run changed something: %s", r.out)
+	}
+	it.ok("desinstalar")
+	if got := it.snapshot(); got != before {
+		t.Errorf("not restored:\n%s\nwant:\n%s", got, before)
+	}
+	if !strings.Contains(it.read(it.log), "--user disable --now aforo.service") {
+		t.Errorf("%q", it.read(it.log))
+	}
+}
+
+func TestInstalledCopyWorksAndUninstalls(t *testing.T) {
+	it := newInstallTest(t)
+	it.ok("instalar")
+	cmd := it.command("", "desinstalar")
+	cmd.Path = filepath.Join(it.home, ".local/bin/aforo")
+	if r := it.exec(cmd); r.code != 0 || it.exists(".local/bin/aforo") {
+		t.Errorf("%+v", r)
+	}
+}
+
+func TestUninstallKeepsLaterEdits(t *testing.T) {
+	it := newInstallTest(t)
+	it.writeFile(it.settings(), subagentsJSON, 0o644)
+	it.ok("instalar")
+	edited := strings.Replace(it.read(it.settings()), `"background"`, `"task"`, 1)
+	it.writeFile(it.settings(), edited, 0o644)
+	it.ok("desinstalar")
+	want := strings.Replace(subagentsJSON, `"background"`, `"task"`, 1)
+	if got := it.read(it.settings()); got != want {
+		t.Errorf("%s", got)
+	}
+}
+
+func TestUninstallLeavesAValueTheUserChanged(t *testing.T) {
+	it := newInstallTest(t)
+	it.writeFile(it.settings(), subagentsJSON, 0o644)
+	it.ok("instalar")
+	it.writeFile(it.settings(), `{"max_concurrency": 6}`, 0o644)
+	it.ok("desinstalar")
+	if got := it.read(it.settings()); got != `{"max_concurrency": 6}` {
+		t.Errorf("%s", got)
+	}
+
+	// Reinstalling after the change must restore the new value, not the old one.
+	it.ok("instalar")
+	it.ok("instalar")
+	it.ok("desinstalar")
+	if got := it.read(it.settings()); !strings.Contains(got, `"max_concurrency": 6`) {
+		t.Errorf("%s", got)
+	}
+}
+
+func TestMissingKeyAndMissingFile(t *testing.T) {
+	it := newInstallTest(t)
+	it.writeFile(it.settings(), "{\n  \"default_mode\": \"task\"\n}\n", 0o644)
+	it.config(`{"max_agents": 5}`)
+	it.ok("instalar")
+	if got := it.read(it.settings()); !strings.Contains(got, `"max_concurrency": 5`) {
+		t.Errorf("%s", got)
+	}
+	it.ok("desinstalar")
+	if got := it.read(it.settings()); got != "{\n  \"default_mode\": \"task\"\n}\n" {
+		t.Errorf("%q", got)
+	}
+
+	os.Remove(it.settings())
+	it.ok("instalar")
+	if got := it.read(it.settings()); got != "{\n  \"max_concurrency\": 5\n}\n" {
+		t.Errorf("%q", got)
+	}
+	it.ok("desinstalar")
+	if _, err := os.Stat(it.settings()); err == nil {
+		t.Error("a file we created must go away")
+	}
+}
+
+func TestAgentHomeSelection(t *testing.T) {
+	for name, want := range map[string]string{
+		"GENTLE_PI_AGENT_HOME": "one", "PI_CODING_AGENT_DIR": "two", "gentle-shell": ".gentle-shell/agent", "pi": ".pi/agent",
+	} {
+		it := newInstallTest(t)
+		if name == "pi" {
+			os.RemoveAll(filepath.Join(it.home, ".gentle-shell"))
+		}
+		if name == "GENTLE_PI_AGENT_HOME" {
+			it.env["PI_CODING_AGENT_DIR"] = filepath.Join(it.home, "two")
+		}
+		if strings.HasSuffix(name, "HOME") || strings.HasSuffix(name, "DIR") {
+			it.env[name] = filepath.Join(it.home, want)
+		}
+		it.ok("instalar")
+		if !it.exists(want+"/extensions/aforo.ts") || !it.exists(want+"/subagents.json") {
+			t.Errorf("%s: not installed into %s", name, want)
+		}
+		// Uninstall finds it again even without the variable.
+		delete(it.env, name)
+		delete(it.env, "PI_CODING_AGENT_DIR")
+		it.ok("desinstalar")
+		if it.exists(want+"/extensions/aforo.ts") || it.exists(want+"/subagents.json") {
+			t.Errorf("%s: left behind", name)
+		}
+	}
+}
+
+func TestInstallRefusesBeforeChangingAnything(t *testing.T) {
+	for _, c := range []struct{ path, content string }{
+		{".gentle-shell/agent/subagents.json", "{broken"},
+		{".gentle-shell/agent/subagents.json", "[1]"},
+		{".gentle-shell/agent/extensions/aforo.ts", "// someone else's\n"},
+		{".local/bin/aforo", "#!/bin/sh\necho other\n"},
+		{".config/systemd/user/aforo.service", "[Service]\n"},
+	} {
+		it := newInstallTest(t)
+		it.writeFile(filepath.Join(it.home, c.path), c.content, 0o755)
+		before := it.snapshot()
+		r := it.aforo("instalar")
+		if r.code != 1 || it.snapshot() != before || it.read(it.log) != "" || !strings.Contains(r.errOut, filepath.Base(c.path)) {
+			t.Errorf("%s: %+v\n%s", c.path, r, it.snapshot())
+		}
+	}
+}
+
+func TestInstallNeverOpensCredentials(t *testing.T) {
+	it := newInstallTest(t)
+	for _, name := range []string{"auth.json", "mcp-auth.json"} {
+		// Opening a FIFO nobody writes to would hang.
+		if err := syscall.Mkfifo(filepath.Join(it.agentHome, name), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	it.ok("instalar")
+	it.ok("desinstalar")
+}
+
+func TestUninstallWithoutInstall(t *testing.T) {
+	it := newInstallTest(t)
+	it.writeFile(it.settings(), subagentsJSON, 0o644)
+	before := it.snapshot()
+	it.ok("desinstalar")
+	if it.snapshot() != before {
+		t.Errorf("%s", it.snapshot())
+	}
+}

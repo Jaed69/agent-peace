@@ -1,0 +1,159 @@
+package main
+
+// An approval counts from the moment it is granted, so that requests made before
+// anything has started cannot all get the last free place.
+
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"slices"
+	"syscall"
+	"time"
+)
+
+const approvalSeconds = 20
+
+type approval struct {
+	ID      string  `json:"id"`
+	Granted float64 `json:"granted"` // seconds since boot
+	Expires float64 `json:"expires"`
+}
+
+type processID struct {
+	PID   int   `json:"pid"`
+	Start int64 `json:"start"`
+}
+
+type book struct {
+	Approvals []approval  `json:"approvals"`
+	Consumed  []processID `json:"consumed"` // processes that already used one
+}
+
+type ledger struct {
+	Agent book `json:"agent"`
+	Heavy book `json:"heavy"`
+}
+
+// reconcile drops expired approvals and lets each new process consume one that
+// was granted before it started.
+func (b *book) reconcile(running []*process, now float64) {
+	b.Approvals = slices.DeleteFunc(b.Approvals, func(a approval) bool {
+		return a.Expires <= now || a.Granted > now+1 // the second: left from another boot
+	})
+	running = slices.Clone(running)
+	slices.SortFunc(running, func(a, b *process) int { return int(a.start - b.start) })
+	used := b.Consumed
+	b.Consumed = nil
+	for _, p := range running {
+		id := processID{p.pid, p.start}
+		if slices.Contains(used, id) {
+			b.Consumed = append(b.Consumed, id)
+			continue
+		}
+		started := float64(p.start)/ticksPerSecond + 0.01
+		if i := slices.IndexFunc(b.Approvals, func(a approval) bool { return a.Granted <= started }); i >= 0 {
+			b.Approvals = slices.Delete(b.Approvals, i, i+1)
+			b.Consumed = append(b.Consumed, id)
+		}
+	}
+}
+
+// pending counts the approvals, among ids, that nothing has started yet.
+func (b *book) pending(ids []string) int {
+	count := 0
+	for _, a := range b.Approvals {
+		if slices.Contains(ids, a.ID) {
+			count++
+		}
+	}
+	return count
+}
+
+// drop gives an approval back; one already used or expired is not there.
+func (b *book) drop(id string) {
+	b.Approvals = slices.DeleteFunc(b.Approvals, func(a approval) bool { return a.ID == id })
+}
+
+// release is `aforo liberar`: the call that was approved has ended.
+func release(id string) error {
+	return withLedger(func(l *ledger) {
+		l.Agent.drop(id)
+		l.Heavy.drop(id)
+	})
+}
+
+// keep renews approvals whose owner is still waiting to start them.
+func (b *book) keep(ids []string, now float64) {
+	for i := range b.Approvals {
+		if slices.Contains(ids, b.Approvals[i].ID) {
+			b.Approvals[i].Expires = now + approvalSeconds
+		}
+	}
+}
+
+func (b *book) grant(now float64) string {
+	id := fmt.Sprintf("%d-%x", os.Getpid(), time.Now().UnixNano())
+	b.Approvals = append(b.Approvals, approval{id, now, now + approvalSeconds})
+	return id
+}
+
+// stateDir is $XDG_RUNTIME_DIR/aforo, or, without that folder, a private one in
+// the temp directory.
+func stateDir() string {
+	runtimeDir := os.Getenv("XDG_RUNTIME_DIR")
+	if info, err := os.Stat(runtimeDir); err == nil && info.IsDir() {
+		return filepath.Join(runtimeDir, "aforo")
+	}
+	return filepath.Join(os.TempDir(), fmt.Sprintf("aforo-%d", os.Getuid()))
+}
+
+func privateDir(dir string) error {
+	if err := os.Mkdir(dir, 0o700); err != nil && !errors.Is(err, os.ErrExist) {
+		return err
+	}
+	info, err := os.Lstat(dir)
+	if err != nil {
+		return err
+	}
+	owner, ok := info.Sys().(*syscall.Stat_t)
+	if !info.IsDir() || !ok || int(owner.Uid) != os.Getuid() {
+		return fmt.Errorf("%s no es una carpeta tuya", dir)
+	}
+	return os.Chmod(dir, 0o700)
+}
+
+// readLedger reads without locking: writes are atomic.
+func readLedger() ledger {
+	var l ledger
+	data, err := os.ReadFile(filepath.Join(stateDir(), "approvals.json"))
+	if err != nil || json.Unmarshal(data, &l) != nil {
+		return ledger{}
+	}
+	return l
+}
+
+// withLedger runs change while nobody else can read or write the approvals.
+func withLedger(change func(*ledger)) error {
+	dir := stateDir()
+	if err := privateDir(dir); err != nil {
+		return err
+	}
+	lock, err := os.OpenFile(filepath.Join(dir, "lock"), os.O_CREATE|os.O_RDWR, 0o600)
+	if err != nil {
+		return err
+	}
+	defer lock.Close() // releases the lock
+	if err := syscall.Flock(int(lock.Fd()), syscall.LOCK_EX); err != nil {
+		return err
+	}
+	l := readLedger()
+	change(&l)
+	data, err := json.Marshal(l)
+	if err != nil {
+		return err
+	}
+	return writeAtomic(filepath.Join(dir, "approvals.json"), data, 0o600)
+}
