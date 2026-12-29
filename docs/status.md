@@ -20,6 +20,11 @@ renamed and its messages moved to English:
 The last five were checked when the tool was still on for everything once installed, before `on` and `off`
 existed.
 
+With version 0.1.0 itself, installed from GitHub on the same laptop:
+
+- installing removed the tool under its first name, left `subagents.json` unchanged, and started no service;
+- off, a new chat asked nothing; on for its project, it asked for a turn for `npm test` and gave it back.
+
 ## Checked only in tests
 
 - learning what commands take;
