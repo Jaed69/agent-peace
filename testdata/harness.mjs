@@ -1,6 +1,7 @@
 // Loads the extension with a fake pi object and runs the steps read from stdin.
-import { readFileSync } from "node:fs";
-import { resolve } from "node:path";
+import fs, { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { syncBuiltinESMExports } from "node:module";
+import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 
 // With this set, the pauses between retries pass at once: the clock only moves
@@ -18,9 +19,36 @@ if (process.env.AFORO_HARNESS_SKIP_PAUSES) {
 	};
 }
 
+// With this set, this process is in the fake /proc as a chat: a pi started at that time.
+if (process.env.AFORO_HARNESS_PI) {
+	const dir = join(process.env.AFORO_ROOT, "proc", String(process.pid));
+	mkdirSync(dir, { recursive: true });
+	const parent = process.env.AFORO_HARNESS_PARENT || 1;
+	writeFileSync(join(dir, "stat"), `${process.pid} (pi) S ${parent}${" 0".repeat(17)} ${process.env.AFORO_HARNESS_PI} 0 0 0 0 0\n`);
+}
+// Switches aforo on for the chat made of this process and that start time.
+if (process.env.AFORO_HARNESS_CHAT) {
+	const dir = join(process.env.HOME, ".local/state/aforo");
+	mkdirSync(dir, { recursive: true });
+	writeFileSync(join(dir, "on.json"), JSON.stringify({ chats: [`${process.pid}:${process.env.AFORO_HARNESS_CHAT}:`] }));
+}
+
+// Every file the extension reads is counted.
+let reads = 0;
+const realRead = fs.readFileSync;
+fs.readFileSync = (...args) => {
+	reads++;
+	return realRead(...args);
+};
+syncBuiltinESMExports();
+
 const handlers = {};
+const commands = {};
 const extension = await import(pathToFileURL(resolve(process.argv[2])));
-extension.default({ on: (name, handler) => (handlers[name] ??= []).push(handler) });
+extension.default({
+	on: (name, handler) => (handlers[name] ??= []).push(handler),
+	registerCommand: (name, command) => (commands[name] = command),
+});
 
 async function emit(name, event, ctx) {
 	let result = null;
@@ -33,6 +61,10 @@ const results = [];
 const notices = [];
 const ui = { notify: (message) => notices.push(message) };
 for (const step of steps) {
+	if (step.command !== undefined) {
+		await commands.aforo.handler(step.command, { hasUI: true, ui, cwd: step.cwd });
+		continue;
+	}
 	if (step.end) {
 		await emit("tool_execution_end", { toolCallId: step.end, isError: step.isError ?? false }, {});
 		continue;
@@ -40,13 +72,14 @@ for (const step of steps) {
 	const controller = new AbortController();
 	const abort = step.abortAfterMs && setTimeout(() => controller.abort(), step.abortAfterMs);
 	const started = Date.now();
+	const before = reads;
 	const result = await emit(
 		"tool_call",
 		{ toolName: step.tool, toolCallId: step.id ?? "call", input: step.input ?? {} },
 		{ signal: controller.signal, hasUI: true, ui, cwd: step.cwd },
 	);
 	clearTimeout(abort);
-	results.push({ result, ms: Date.now() - started });
+	results.push({ result, ms: Date.now() - started, reads: reads - before });
 }
 const timers = process.getActiveResourcesInfo().filter((kind) => kind === "Timeout").length;
 process.stdout.write(JSON.stringify({ results, timers, waited, notices }));

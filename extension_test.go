@@ -19,7 +19,7 @@ type outcome struct {
 		Block  bool
 		Reason string
 	}
-	Ms int
+	Ms, Reads int
 }
 
 type extensionTest struct {
@@ -51,6 +51,7 @@ line=$(sed -n "${n}p" "`+e.answers+`")
 [ -n "$line" ] || line=$(tail -n 1 "`+e.answers+`")
 printf '%s\n' "$line"
 `)
+	s.writeFile(filepath.Join(s.home, ".local/state/aforo/on.json"), `{"todos":true}`, 0o600)
 	s.env["AFORO_RETRY_MS"] = "10"
 	s.env["AFORO_WAIT_MS"] = "2000"
 	return e

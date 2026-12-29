@@ -1,7 +1,8 @@
 // aforo: asks `aforo` before a subagent or a heavy command starts. Written by `aforo instalar`.
+// Off unless switched on for the chat, its project or everything; while off it starts no process.
 // It fails open: if aforo is missing, broken or slow, the call goes through.
 import { spawn } from "node:child_process";
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readFileSync, realpathSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 
@@ -9,6 +10,42 @@ import { join } from "node:path";
 function setting(name: string, fallback: number): number {
 	const value = Number(process.env[name] || fallback);
 	return value >= 0 ? value : fallback;
+}
+
+// This process and those above it, named as aforo names a chat: id, start time and boot.
+function ancestors(): string[] {
+	const root = process.env.AFORO_ROOT || "/";
+	const read = (path: string) => readFileSync(join(root, path), "utf8");
+	const keys: string[] = [];
+	try {
+		let boot = "";
+		try {
+			boot = read("proc/sys/kernel/random/boot_id").trim();
+		} catch {}
+		for (let pid = process.pid; pid > 0 && keys.length < 64; ) {
+			const stat = read(`proc/${pid}/stat`);
+			const fields = stat.slice(stat.lastIndexOf(")") + 2).split(" "); // state ppid ... starttime
+			keys.push(`${pid}:${fields[19]}:${boot}`);
+			pid = Number(fields[1]);
+		}
+	} catch {} // what was read is enough
+	return keys;
+}
+
+// Whether aforo is on here: the chat, the folder or everything. It reads one small file (see
+// switches.go); without it, or if it cannot be understood, aforo is off.
+function isOn(chat: string[], folder?: string): boolean {
+	try {
+		const state = process.env.XDG_STATE_HOME || join(homedir(), ".local", "state");
+		const on = JSON.parse(readFileSync(join(state, "aforo", "on.json"), "utf8"));
+		if (on.todos === true) return true;
+		if (on.chats?.some((key: string) => chat.includes(key))) return true;
+		if (!on.projects?.length) return false;
+		const real = realpathSync(folder || process.cwd());
+		return on.projects.some((project: string) => real === project || real.startsWith(project.replace(/\/?$/, "/")));
+	} catch {
+		return false;
+	}
 }
 
 // A cheap superset of what `aforo pesado` calls heavy, so ordinary commands start no process.
@@ -48,21 +85,24 @@ type Answer = {
 	sibling?: boolean; fixed?: boolean;
 };
 
-// Resolves to null when there is no usable answer.
+type Ran = { code: number | null; out: string; errors: string };
+
+// Runs aforo and resolves to what it said, or to null if it could not or took too long.
 // folder is where the command would run: aforo learns what it takes in each project.
-function ask(args: string[], input: string, signal?: AbortSignal, folder?: string): Promise<Answer | null> {
+function run(args: string[], input: string, limit: number, signal?: AbortSignal, folder?: string): Promise<Ran | null> {
 	return new Promise((resolve) => {
 		let child: ReturnType<typeof spawn>;
 		try {
 			const cwd = folder && existsSync(folder) ? folder : undefined; // a missing one would fail the spawn
-			child = spawn(program(), args, { cwd, stdio: ["pipe", "pipe", "ignore"] });
+			child = spawn(program(), args, { cwd, stdio: ["pipe", "pipe", "pipe"] });
 		} catch {
 			resolve(null); // some failures (ENOEXEC, ENOTDIR) throw instead of emitting `error`
 			return;
 		}
-		let output = "";
+		let out = "";
+		let errors = "";
 		let done = false;
-		const finish = (answer: Answer | null) => {
+		const finish = (ran: Ran | null) => {
 			if (done) return;
 			done = true;
 			clearTimeout(timer);
@@ -70,24 +110,30 @@ function ask(args: string[], input: string, signal?: AbortSignal, folder?: strin
 			child.kill("SIGKILL");
 			child.stdin?.destroy();
 			child.stdout?.destroy();
+			child.stderr?.destroy();
 			child.unref();
-			resolve(answer);
+			resolve(ran);
 		};
 		const cancel = () => finish(null);
-		const timer = setTimeout(cancel, setting("AFORO_TIMEOUT_MS", 3000) || 3000);
+		const timer = setTimeout(cancel, limit);
 		signal?.addEventListener("abort", cancel);
 		child.on("error", cancel);
 		child.stdin?.on("error", () => {});
-		child.stdout?.on("data", (chunk) => (output += chunk));
-		child.on("close", () => {
-			try {
-				finish(JSON.parse(output));
-			} catch {
-				finish(null);
-			}
-		});
+		child.stdout?.on("data", (chunk) => (out += chunk));
+		child.stderr?.on("data", (chunk) => (errors += chunk));
+		child.on("close", (code) => finish({ code, out, errors }));
 		child.stdin?.end(input);
 	});
+}
+
+// Resolves to null when there is no usable answer.
+async function ask(args: string[], input: string, signal?: AbortSignal, folder?: string): Promise<Answer | null> {
+	const ran = await run(args, input, setting("AFORO_TIMEOUT_MS", 3000) || 3000, signal, folder);
+	try {
+		return ran && JSON.parse(ran.out);
+	} catch {
+		return null;
+	}
 }
 
 function pause(milliseconds: number, signal?: AbortSignal): Promise<void> {
@@ -128,17 +174,22 @@ export default function (pi: any) {
 	// so theirs must be kept alive while a later one waits.
 	const held = new Map<string, { approval: string; tool: string }>();
 	let warned = false; // once per session: every call would repeat it
+	const chat = ancestors(); // read once: it does not change
 
 	const gate = async (event: any, ctx: any) => {
 		const tool = String(event.toolName).toLowerCase();
+		const shell = tool === "bash" || tool === "bash_background";
+		if (!shell && tool !== "subagent_run" && tool !== "subagent_continue") return;
+		if (!isOn(chat, ctx?.cwd)) return;
+
 		let kind = "agente";
 		let input = "";
-		if (tool === "bash" || tool === "bash_background") {
+		if (shell) {
 			kind = "pesado";
 			input = commandText(event.input);
 			const head = input.slice(0, PREFILTER_CHARS);
 			if (!MAY_BE_HEAVY.test(head) && !mayMatchExtra(head)) return;
-		} else if (tool !== "subagent_run" && tool !== "subagent_continue") return;
+		}
 
 		const signal: AbortSignal | undefined = ctx?.signal;
 		// A place in the queue lasts 10 s without asking: never pause that long, even with a slow answer.
@@ -168,6 +219,10 @@ export default function (pi: any) {
 			if (answer.sibling || left <= 0) return giveUp(answer);
 			await pause(Math.min(every, left), signal);
 			if (signal?.aborted) return giveUp(answer);
+			if (!isOn(chat, ctx?.cwd)) { // turned off while waiting
+				await ask(["liberar", turn], "");
+				return;
+			}
 		}
 	};
 
@@ -189,4 +244,22 @@ export default function (pi: any) {
 		if (call.tool === "bash" || event.isError) await ask(["liberar", call.approval], "");
 	});
 	pi.on("agent_end", () => held.clear());
+
+	// /aforo does the same as the command, for the chat it is typed in.
+	pi.registerCommand?.("aforo", {
+		description: "aforo: estado, activar o apagar [--proyecto|--todos], aprendido",
+		handler: async (args: string, ctx: any) => {
+			const words = String(args ?? "").trim().split(/\s+/).filter(Boolean);
+			const verb = words[0] ?? "estado";
+			if (!["estado", "activar", "apagar", "aprendido", "ayuda"].includes(verb)) {
+				ctx.ui?.notify(`aforo: no entiendo "${verb}". Usa: /aforo [estado|activar|apagar|aprendido|ayuda]`, "error");
+				return;
+			}
+			const who = ["estado", "activar", "apagar"].includes(verb) ? ["--chat", String(process.pid)] : [];
+			// Turning everything on or off waits for systemd.
+			const ran = await run([verb, ...words.slice(1), ...who], "", 150_000, undefined, ctx.cwd);
+			const text = ran && (ran.out + ran.errors).trim();
+			ctx.ui?.notify(text || "aforo no responde", ran?.code === 0 ? "info" : "error");
+		},
+	});
 }

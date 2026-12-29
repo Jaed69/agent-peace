@@ -3,6 +3,7 @@ package main
 // S32, S33: off by default, on only where the user said.
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -316,6 +317,144 @@ func TestAprendidoIsForThisProject(t *testing.T) {
 	}
 	if r := s.runFrom(mine, "aprendido", "--todos"); !strings.Contains(r.out, "npm test") {
 		t.Errorf("%s", r.out)
+	}
+}
+
+// --- the extension ---
+
+var calls = []act{
+	spawn,
+	{"tool": "bash", "id": "b1", "input": act{"command": "cargo build"}},
+	{"tool": "bash", "id": "b2", "input": act{"command": "ls -l"}},
+	{"tool": "bash_background", "id": "b3", "input": act{"command": "npm test"}},
+}
+
+// offTest is an extension with nothing switched on, running as the pi of a chat.
+func offTest(t *testing.T) *extensionTest {
+	e := newExtensionTest(t, yes)
+	if err := os.Remove(e.switchesFile()); err != nil {
+		t.Fatal(err)
+	}
+	e.env["AFORO_HARNESS_PI"] = "4200"
+	return e
+}
+
+func (e *extensionTest) on(json string) { e.writeFile(e.switchesFile(), json, 0o600) }
+
+// asks plays the calls from dir and says how many started aforo.
+func (e *extensionTest) asks(dir string) int {
+	e.t.Helper()
+	os.Remove(e.log)
+	steps := []act{}
+	for _, call := range calls {
+		step := act{"cwd": dir}
+		for key, value := range call {
+			step[key] = value
+		}
+		steps = append(steps, step)
+	}
+	for i, got := range e.play(steps...) {
+		if got.Reads != 1 && len(e.asked()) == 0 {
+			e.t.Errorf("call %d read %d files while off", i, got.Reads)
+		}
+	}
+	return len(e.asked())
+}
+
+func TestExtensionStartsNothingWhileOff(t *testing.T) {
+	e := offTest(t)
+	for what, state := range map[string]string{
+		"nothing":            "",
+		"damaged":            "{broken",
+		"another chat":       `{"chats":["1:2:"]}`,
+		"another project":    `{"projects":["/elsewhere"]}`,
+		"an unexpected file": `[1]`,
+	} {
+		if state != "" {
+			e.on(state)
+		}
+		if n := e.asks(e.tmp); n != 0 {
+			t.Errorf("%s: %d processes: %q", what, n, e.asked())
+		}
+	}
+}
+
+func TestExtensionIsOnForItsChatOnly(t *testing.T) {
+	e := offTest(t)
+	// The harness is a pi started at tick 4200, under the process 1 of the fake tree.
+	e.env["AFORO_HARNESS_CHAT"] = "4200"
+	if n := e.asks(e.tmp); n != 3 {
+		t.Errorf("its own chat: %d %q", n, e.asked())
+	}
+	e.env["AFORO_HARNESS_CHAT"] = "4100"
+	if n := e.asks(e.tmp); n != 0 {
+		t.Errorf("the id was reused: %d %q", n, e.asked())
+	}
+	// A subagent is in the chat of the pi above it.
+	delete(e.env, "AFORO_HARNESS_CHAT")
+	(&machine{s: e.sandbox}).process(proc{pid: 300, comm: "pi", start: 7})
+	e.env["AFORO_HARNESS_PARENT"] = "300"
+	e.on(`{"chats":["300:700:"]}`)
+	if n := e.asks(e.tmp); n != 3 {
+		t.Errorf("a subagent: %d %q", n, e.asked())
+	}
+}
+
+func TestExtensionIsOnForItsProjectByRealPath(t *testing.T) {
+	e := offTest(t)
+	dir, below, namesake := e.project("proj"), e.project("proj/sub/deep"), e.project("proj-other")
+	link := filepath.Join(e.tmp, "link")
+	if err := os.Symlink(dir, link); err != nil {
+		t.Fatal(err)
+	}
+	e.on(`{"projects":["` + dir + `"]}`)
+	for folder, want := range map[string]int{dir: 3, below: 3, link: 3, namesake: 0, e.tmp: 0} {
+		if n := e.asks(folder); n != want {
+			t.Errorf("%s: %d, want %d", folder, n, want)
+		}
+	}
+}
+
+func TestExtensionLetsThroughWhenTurnedOffWhileWaiting(t *testing.T) {
+	e := newExtensionTest(t, no)
+	e.env["AFORO_RETRY_MS"], e.env["AFORO_WAIT_MS"] = "50", "20000"
+	// The fake aforo turns everything off when it is asked the second time.
+	real := e.env["AFORO_BIN"]
+	e.env["AFORO_BIN"] = e.script("off", fmt.Sprintf(`n=$(cat %[1]q 2>/dev/null | wc -l)
+[ "$n" -ge 1 ] && rm -f %[2]q
+exec %[3]q "$@"
+`, e.log, e.switchesFile(), real))
+	got := e.play(spawn)
+	calls := e.asked()
+	if got[0].Result != nil || got[0].Ms > 5000 || len(calls) != 3 || !strings.HasPrefix(calls[2], "liberar ") {
+		t.Errorf("%+v %q", got, calls)
+	}
+}
+
+// /aforo does the same as the command, for the chat it is typed in.
+func TestSlashCommand(t *testing.T) {
+	e := offTest(t)
+	self, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	e.env["AFORO_BIN"] = self
+	e.writeFile(filepath.Join(e.home, ".local/state/aforo/install.json"), `{"agent_homes":["x"],"settings":{}}`, 0o600)
+	e.idle(32*gb, 16)
+	e.play(act{"command": "activar", "cwd": e.tmp})
+	if on := e.switched(); len(on.Chats) != 1 || !strings.Contains(on.Chats[0], ":4200:") {
+		t.Fatalf("%+v %q", on, e.notices)
+	}
+	if len(e.notices) != 1 || !strings.Contains(e.notices[0], "este chat") {
+		t.Errorf("%q", e.notices)
+	}
+	e.play(act{"command": "", "cwd": e.tmp})
+	if len(e.notices) != 1 || !strings.Contains(e.notices[0], "Encendido en") {
+		t.Errorf("estado: %q", e.notices)
+	}
+	e.play(act{"command": "activar --todo", "cwd": e.tmp}, act{"command": "instalar", "cwd": e.tmp})
+	if len(e.notices) != 2 || e.switched().Todos || !strings.Contains(e.notices[0], "no entiendo") || !strings.Contains(e.notices[1], "no entiendo") {
+		t.Errorf("%q", e.notices)
 	}
 }
 
