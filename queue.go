@@ -76,5 +76,5 @@ func yields(chat, limit int, has map[int]int, waiting []ticket) (string, bool) {
 	}) {
 		return "", false
 	}
-	return fmt.Sprintf("este chat ya tiene %d de %d (le tocan %d) y otro chat espera cupo", has[chat], limit, share), true
+	return fmt.Sprintf("this chat already has %d of %d (its share is %d) and another chat is waiting", has[chat], limit, share), true
 }

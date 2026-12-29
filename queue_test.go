@@ -1,6 +1,6 @@
 package main
 
-// S22: waiting heavy commands start in order, and a chat that already has its
+// Waiting heavy commands start in order, and a chat that already has its
 // share of subagents leaves the next free place to a chat that waits.
 
 import (
@@ -15,10 +15,10 @@ import (
 func (s *sandbox) turn(id string, args ...string) reply {
 	s.t.Helper()
 	if id != "" {
-		args = append([]string{"--turno", id}, args...)
+		args = append([]string{"--turn", id}, args...)
 	}
 	var a reply
-	s.parse(s.aforoIn("cargo build", append([]string{"pesado", "--json"}, args...)...), &a)
+	s.parse(s.cliIn("cargo build", append([]string{"heavy", "--json"}, args...)...), &a)
 	return a
 }
 
@@ -39,20 +39,20 @@ func queued(s *sandbox) (m *machine, first, second reply) {
 func TestWaitingCommandsStartInOrder(t *testing.T) {
 	s := newSandbox(t)
 	_, first, second := queued(s)
-	s.aforo("liberar", first.Approval)
-	if b := s.turn("b"); b.Allowed || !strings.Contains(b.Reason, "1 ") || !strings.Contains(b.Reason, "cola") {
+	s.cli("release", first.Approval)
+	if b := s.turn("b"); b.Allowed || !strings.Contains(b.Reason, "1 ") || !strings.Contains(b.Reason, "queue") {
 		t.Errorf("b came second: %+v", b)
 	}
 	if other := s.turn(""); other.Allowed || !strings.Contains(other.Reason, "2 ") {
 		t.Errorf("a question without a place is behind both: %+v", other)
 	}
-	if st := s.aforo("estado"); !strings.Contains(st.out, "cola") {
+	if st := s.cli("status"); !strings.Contains(st.out, "queue") {
 		t.Errorf("%s", st.out)
 	}
 	if a := s.turn("a"); !a.Allowed {
 		t.Fatalf("a came first: %+v", a)
 	}
-	s.aforo("liberar", second.Approval)
+	s.cli("release", second.Approval)
 	if b := s.turn("b"); !b.Allowed {
 		t.Errorf("then b: %+v", b)
 	}
@@ -61,7 +61,7 @@ func TestWaitingCommandsStartInOrder(t *testing.T) {
 func TestAPlaceExpiresWhenItsOwnerStopsAsking(t *testing.T) {
 	s := newSandbox(t)
 	m, first, _ := queued(s)
-	s.aforo("liberar", first.Approval)
+	s.cli("release", first.Approval)
 	m.uptime(1008)
 	if b := s.turn("b"); b.Allowed {
 		t.Errorf("a may still ask: %+v", b)
@@ -80,7 +80,7 @@ func TestAskingAgainKeepsThePlace(t *testing.T) {
 		s.turn("a")
 		s.turn("b")
 	}
-	s.aforo("liberar", first.Approval)
+	s.cli("release", first.Approval)
 	if b := s.turn("b"); b.Allowed {
 		t.Errorf("%+v", b)
 	}
@@ -89,8 +89,8 @@ func TestAskingAgainKeepsThePlace(t *testing.T) {
 func TestAPlaceCanBeGivenBack(t *testing.T) {
 	s := newSandbox(t)
 	_, first, _ := queued(s)
-	s.aforo("liberar", "a")
-	s.aforo("liberar", first.Approval)
+	s.cli("release", "a")
+	s.cli("release", first.Approval)
 	if b := s.turn("b"); !b.Allowed {
 		t.Errorf("%+v", b)
 	}
@@ -100,8 +100,8 @@ func TestAPlaceCanBeGivenBack(t *testing.T) {
 func TestQueueNeverBlocksAnIdleMachine(t *testing.T) {
 	s := newSandbox(t)
 	_, first, second := queued(s)
-	s.aforo("liberar", first.Approval)
-	s.aforo("liberar", second.Approval)
+	s.cli("release", first.Approval)
+	s.cli("release", second.Approval)
 	if c := s.turn("c"); !c.Allowed {
 		t.Errorf("%+v", c)
 	}
@@ -112,12 +112,12 @@ func TestSiblingTakesNoPlace(t *testing.T) {
 	s := newSandbox(t)
 	s.idle(32*gb, 16)
 	first := s.turn("x")
-	if a := s.turn("a", "--mantener", first.Approval); a.Allowed || !a.Sibling {
+	if a := s.turn("a", "--keep", first.Approval); a.Allowed || !a.Sibling {
 		t.Fatalf("%+v", a)
 	}
-	s.aforo("liberar", first.Approval)
+	s.cli("release", first.Approval)
 	first = s.turn("y")
-	if b := s.turn("b"); b.Allowed || strings.Contains(b.Reason, "cola") {
+	if b := s.turn("b"); b.Allowed || strings.Contains(b.Reason, "queue") {
 		t.Errorf("%+v", b)
 	}
 }
@@ -141,7 +141,7 @@ func (m *machine) subagent(pid, parent int) {
 
 func (s *sandbox) from(chat int, turn string, args ...string) reply {
 	s.t.Helper()
-	return s.agent(append([]string{"--chat", strconv.Itoa(chat), "--turno", turn}, args...)...)
+	return s.agent(append([]string{"--chat", strconv.Itoa(chat), "--turn", turn}, args...)...)
 }
 
 // full: chat 100 runs the 4 subagents and chat 500 waits; then one ends.
@@ -160,7 +160,7 @@ func full(s *sandbox) *machine {
 func TestAChatWithItsShareLeavesTheSlotToAWaitingOne(t *testing.T) {
 	s := newSandbox(t)
 	full(s)
-	if a := s.from(100, "a"); a.Allowed || !strings.Contains(a.Reason, "3 ") || !strings.Contains(a.Reason, "otro chat") {
+	if a := s.from(100, "a"); a.Allowed || !strings.Contains(a.Reason, "3 ") || !strings.Contains(a.Reason, "another chat") {
 		t.Errorf("%+v", a)
 	}
 	if b := s.from(500, "b"); !b.Allowed {
@@ -186,7 +186,7 @@ func TestSubagentsCountForTheirChat(t *testing.T) {
 	m.subagent(203, 900)
 	s.from(500, "b")
 	m.end(203)
-	if a := s.from(202, "a"); a.Allowed || !strings.Contains(a.Reason, "otro chat") {
+	if a := s.from(202, "a"); a.Allowed || !strings.Contains(a.Reason, "another chat") {
 		t.Errorf("asked by a subagent of chat 100: %+v", a)
 	}
 }
@@ -205,7 +205,7 @@ func TestAnApprovalCountsForItsChat(t *testing.T) {
 	if a := s.from(100, "a1"); !a.Allowed {
 		t.Fatalf("one running: %+v", a)
 	}
-	if a := s.from(100, "a2"); a.Allowed || !strings.Contains(a.Reason, "otro chat") {
+	if a := s.from(100, "a2"); a.Allowed || !strings.Contains(a.Reason, "another chat") {
 		t.Errorf("one running and one approved: %+v", a)
 	}
 }
@@ -241,7 +241,7 @@ func TestOneChatAloneTakesEverything(t *testing.T) {
 
 func TestExtensionSaysWhoIsWaiting(t *testing.T) {
 	e := newExtensionTest(t, no, no, yes)
-	e.env["AFORO_WAIT_MS"] = "5000"
+	e.env["AGENT_PEACE_WAIT_MS"] = "5000"
 	e.play(spawn, act{"tool": "subagent_run", "id": "s2"})
 	calls := e.asked()
 	if len(calls) != 4 {
@@ -250,7 +250,7 @@ func TestExtensionSaysWhoIsWaiting(t *testing.T) {
 	turn := func(call string) string {
 		fields := strings.Fields(call)
 		for i, field := range fields[:len(fields)-1] {
-			if field == "--turno" {
+			if field == "--turn" {
 				return fields[i+1]
 			}
 		}

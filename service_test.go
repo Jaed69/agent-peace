@@ -1,6 +1,6 @@
 package main
 
-// S9, S17, S18: the memory ceiling service, against a fake systemctl.
+// The memory ceiling service, against a fake systemctl.
 
 import (
 	"errors"
@@ -27,7 +27,7 @@ func newServiceTest(t *testing.T) *serviceTest {
 	s := newSandbox(t)
 	st := &serviceTest{sandbox: s, log: filepath.Join(s.tmp, "systemctl.log")}
 	s.script("systemctl", `echo "$@" >> "`+st.log+`"`+"\n")
-	s.env["AFORO_INTERVALO"] = "30ms"
+	s.env["AGENT_PEACE_INTERVAL"] = "30ms"
 	st.m = s.idle(16*gb, 16)
 	st.m.zram(16*gb, 0, 2<<30, 1<<30, 1<<30) // 1 GB of RAM used by zram
 	st.slice("system.slice", 1024)
@@ -73,7 +73,7 @@ func (st *serviceTest) settle(n int) []string {
 
 func (st *serviceTest) start() *exec.Cmd {
 	st.t.Helper()
-	cmd := st.command("", "servicio")
+	cmd := st.command("", "service")
 	if err := cmd.Start(); err != nil {
 		st.t.Fatal(err)
 	}
@@ -103,7 +103,7 @@ func TestServiceCeiling(t *testing.T) {
 	}
 	st.slice("system.slice", 1024+400) // less than 5 %: untouched
 	st.settle(1)
-	st.slice("aforo.slice/aforo-docker.slice", 1024)
+	st.slice("agent_peace_docker.slice", 1024)
 	if got := st.settle(2)[1]; got != set+"MemoryHigh=8816M" {
 		t.Errorf("docker slice is subtracted, weight only once: %q", got)
 	}
@@ -159,7 +159,7 @@ func TestServiceIdlesWithoutTheUnit(t *testing.T) {
 	st.settle(0)
 }
 
-func TestServiceDoesNotWalkProcesses(t *testing.T) { // S17
+func TestServiceDoesNotWalkProcesses(t *testing.T) { // it must cost next to nothing
 	st := newServiceTest(t)
 	st.unit(agentUnit)
 	// Reading this would block for ever.
@@ -174,7 +174,7 @@ func TestServiceDoesNotWalkProcesses(t *testing.T) { // S17
 	stop(t, cmd)
 }
 
-func TestServiceLeavesAFakePressureFileAlone(t *testing.T) { // S18: no PSI, timer only
+func TestServiceLeavesAFakePressureFileAlone(t *testing.T) { // no PSI, timer only
 	st := newServiceTest(t)
 	st.unit(agentUnit)
 	st.m.pressure("memory", 0)
@@ -191,9 +191,9 @@ func TestServiceLeavesAFakePressureFileAlone(t *testing.T) { // S18: no PSI, tim
 func TestReleaseOnly(t *testing.T) { // ExecStopPost
 	st := newServiceTest(t)
 	st.unit(agentUnit)
-	// aforo never touched this unit: its own limit is not ours to lift.
+	// agent-peace never touched this unit: its own limit is not ours to lift.
 	st.m.write(unitDir(agentUnit)+"memory.high", "8589934592\n")
-	if r := st.aforo("servicio", "--soltar"); r.code != 0 || len(st.calls()) != 0 {
+	if r := st.cli("service", "--release"); r.code != 0 || len(st.calls()) != 0 {
 		t.Errorf("nothing to release: %+v %q", r, st.calls())
 	}
 }
@@ -208,7 +208,7 @@ func refusedByKernel(err error) bool {
 	return false
 }
 
-func TestPressureTriggerOnThisKernel(t *testing.T) { // S18
+func TestPressureTriggerOnThisKernel(t *testing.T) {
 	if _, err := os.Stat("/proc/pressure/memory"); err != nil {
 		t.Skip("no PSI on this kernel")
 	}
@@ -224,7 +224,7 @@ func TestPressureTriggerOnThisKernel(t *testing.T) { // S18
 	}
 }
 
-func TestEventsAreThrottled(t *testing.T) { // S18: at most one recalculation per gap
+func TestEventsAreThrottled(t *testing.T) { // at most one recalculation per gap
 	events, stopping := make(chan struct{}), make(chan os.Signal)
 	ticks := make(chan time.Time, 100)
 	done := make(chan struct{})
@@ -265,10 +265,10 @@ func cpuTicks(t *testing.T, pid int) int {
 	return user + system
 }
 
-func TestServiceBudgetWhenCalm(t *testing.T) { // S18
+func TestServiceBudgetWhenCalm(t *testing.T) {
 	st := newServiceTest(t)
 	st.unit(agentUnit)
-	delete(st.env, "AFORO_INTERVALO")
+	delete(st.env, "AGENT_PEACE_INTERVAL")
 	cmd := st.start()
 	time.Sleep(time.Second)
 	before := cpuTicks(t, cmd.Process.Pid)
@@ -286,15 +286,15 @@ func TestServiceBudgetWhenCalm(t *testing.T) { // S18
 	stop(t, cmd)
 }
 
-func TestEstadoShowsTheServiceCost(t *testing.T) { // S18
+func TestStatusShowsTheServiceCost(t *testing.T) {
 	s := newSandbox(t)
 	m := s.idle(16*gb, 16)
-	if r := s.aforo("estado"); strings.Contains(r.out, "Servicio aforo") {
+	if r := s.cli("status"); strings.Contains(r.out, "agent-peace service") {
 		t.Errorf("no service is running: %s", r.out)
 	}
-	m.process(proc{pid: 40, argv: []string{"/h/.local/bin/aforo", "servicio"}, rssKB: 5 * mb, start: 400, cpuTicks: 60})
+	m.process(proc{pid: 40, argv: []string{"/h/.local/bin/agent-peace", "service"}, rssKB: 5 * mb, start: 400, cpuTicks: 60})
 	// 0.6 s of CPU in 600 s of life
-	if r := s.aforo("estado"); !strings.Contains(r.out, "Servicio aforo: 5.0 MB de memoria, 0.100 % de un núcleo") {
+	if r := s.cli("status"); !strings.Contains(r.out, "agent-peace service: 5.0 MB of memory, 0.100 % of a core") {
 		t.Errorf("%s", r.out)
 	}
 }

@@ -1,6 +1,6 @@
 package main
 
-// S1-S6, S11, S12: what the machine can take right now.
+// What the machine can take right now.
 
 import (
 	"os"
@@ -12,11 +12,11 @@ import (
 	"time"
 )
 
-func TestReserve(t *testing.T) { // S3
+func TestReserve(t *testing.T) {
 	s := newSandbox(t)
 	for _, c := range []struct{ totalKB, want int }{
 		{16 * gb, 4096}, {32 * gb, 8192}, {64 * gb, 8192}, {8 * gb, 2048},
-		{thisLaptopKB, thisLaptopKB / 4 / 1024}, {4 * gb, 1228}, // small: at most 30 %
+		{laptopKB, laptopKB / 4 / 1024}, {4 * gb, 1228}, // small: at most 30 %
 	} {
 		s.idle(c.totalKB, 8)
 		if got := s.status().ReserveMB; got != c.want {
@@ -30,7 +30,7 @@ func TestReserve(t *testing.T) { // S3
 	}
 }
 
-func TestZramGain(t *testing.T) { // S4
+func TestZramGain(t *testing.T) {
 	s := newSandbox(t)
 	for _, c := range []struct {
 		name                        string
@@ -51,7 +51,7 @@ func TestZramGain(t *testing.T) { // S4
 	}
 }
 
-func TestDiskSwapNeverCounts(t *testing.T) { // S4
+func TestDiskSwapNeverCounts(t *testing.T) {
 	s := newSandbox(t)
 	m := s.machine(16*gb, 16, 8*gb)
 	before := s.status()
@@ -62,7 +62,7 @@ func TestDiskSwapNeverCounts(t *testing.T) { // S4
 	}
 }
 
-func TestLimit(t *testing.T) { // S5
+func TestLimit(t *testing.T) {
 	s := newSandbox(t)
 	s.idle(16*gb, 16) // 9830 effective - 4096 reserve = 5734, 1200 each
 	if got := s.status().Agents; got.Limit != 4 || got.CostMB != 1200 {
@@ -74,7 +74,7 @@ func TestLimit(t *testing.T) { // S5
 	}
 }
 
-func TestCostIsTheMeanOfTheProcessTrees(t *testing.T) { // S5
+func TestCostIsTheMeanOfTheProcessTrees(t *testing.T) {
 	s := newSandbox(t)
 	m := s.machine(64*gb, 16, 30*gb)
 	m.subagents(2, 800*mb)
@@ -91,7 +91,7 @@ func TestCostIsTheMeanOfTheProcessTrees(t *testing.T) { // S5
 	}
 }
 
-func TestWhatIsASubagent(t *testing.T) { // S7
+func TestWhatIsASubagent(t *testing.T) {
 	s := newSandbox(t)
 	m := s.idle(16*gb, 16)
 	m.process(proc{pid: 50, comm: "node"})
@@ -118,7 +118,7 @@ func TestWhatIsASubagent(t *testing.T) { // S7
 	}
 }
 
-func TestCapByCoresAndMaxAgents(t *testing.T) { // S5
+func TestCapByCoresAndMaxAgents(t *testing.T) {
 	s := newSandbox(t)
 	limit := func(cores, availableKB int) int {
 		s.machine(64*gb, cores, availableKB)
@@ -134,10 +134,10 @@ func TestCapByCoresAndMaxAgents(t *testing.T) { // S5
 	}
 }
 
-func TestLimitsRiseWithRAMAndFallWithLoad(t *testing.T) { // S16
+func TestLimitsRiseWithRAMAndFallWithLoad(t *testing.T) {
 	s := newSandbox(t)
 	s.config(`{"max_agents": 32}`)
-	sizes := []struct{ totalKB, cores int }{{8 * gb, 8}, {thisLaptopKB, 16}, {32 * gb, 16}, {64 * gb, 32}}
+	sizes := []struct{ totalKB, cores int }{{8 * gb, 8}, {laptopKB, 16}, {32 * gb, 16}, {64 * gb, 32}}
 	for _, withZram := range []bool{false, true} {
 		var idle, loaded []int
 		for _, size := range sizes {
@@ -165,7 +165,7 @@ func TestLimitsRiseWithRAMAndFallWithLoad(t *testing.T) { // S16
 	}
 }
 
-func TestBrakes(t *testing.T) { // S6
+func TestBrakes(t *testing.T) {
 	s := newSandbox(t)
 	calm := func() *machine {
 		m := s.machine(16*gb, 16, 10*gb)
@@ -196,17 +196,17 @@ func TestBrakes(t *testing.T) { // S6
 		kind  string
 		value float64
 		word  string
-	}{{"memory", 10.5, "memoria"}, {"io", 41, "disco"}, {"cpu", 61, "CPU"}} {
+	}{{"memory", 10.5, "memory pressure"}, {"io", 41, "disk"}, {"cpu", 61, "CPU"}} {
 		calm().pressure(c.kind, c.value)
 		braked(c.word)
 	}
 	for _, name := range []string{"k10temp", "coretemp", "zenpower", "cpu_thermal"} {
 		calm().sensor(3, name, 90000)
-		braked("temperatura")
+		braked("is hot")
 	}
 	m = calm()
 	m.battery(14, "Discharging")
-	braked("batería")
+	braked("low battery")
 	m.battery(14, "Charging")
 	if a := ask(); !a.Allowed {
 		t.Errorf("charging must not brake: %+v", a)
@@ -222,7 +222,7 @@ func TestBrakes(t *testing.T) { // S6
 	braked("8 %")
 }
 
-func TestOtherSensorsAreNeverRead(t *testing.T) { // S2
+func TestOtherSensorsAreNeverRead(t *testing.T) {
 	s := newSandbox(t)
 	m := s.idle(16*gb, 16)
 	m.write("sys/class/hwmon/hwmon9/name", "mt7921_phy0\n")
@@ -230,7 +230,7 @@ func TestOtherSensorsAreNeverRead(t *testing.T) { // S2
 	if err := syscall.Mkfifo(filepath.Join(s.root, "sys/class/hwmon/hwmon9/temp1_input"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	cmd := s.command("", "estado", "--json")
+	cmd := s.command("", "status", "--json")
 	timer := time.AfterFunc(5*time.Second, func() { _ = cmd.Process.Kill() })
 	defer timer.Stop()
 	if r := s.exec(cmd); r.code != 0 || r.out == "" {
@@ -238,10 +238,10 @@ func TestOtherSensorsAreNeverRead(t *testing.T) { // S2
 	}
 }
 
-func TestMissingFilesDegrade(t *testing.T) { // S2
+func TestMissingFilesDegrade(t *testing.T) {
 	s := newSandbox(t)
-	for _, command := range []string{"estado", "agente", "pesado"} {
-		if r := s.aforoIn("cargo build", command); r.code != 0 || strings.Contains(r.errOut, "panic") {
+	for _, command := range []string{"status", "subagent", "heavy"} {
+		if r := s.cliIn("cargo build", command); r.code != 0 || strings.Contains(r.errOut, "panic") {
 			t.Errorf("empty tree, %s: %+v", command, r)
 		}
 	}
@@ -256,12 +256,12 @@ func TestMissingFilesDegrade(t *testing.T) { // S2
 	}
 }
 
-func TestInvalidConfigWarnsAndUsesDefaults(t *testing.T) { // S11
+func TestInvalidConfigWarnsAndUsesDefaults(t *testing.T) {
 	s := newSandbox(t)
 	s.idle(16*gb, 16)
 	s.config(`{"max_agents": 0, "reserve_mb": "4", "heavy_slots": true, "extra_heavy_patterns": ["("],
 		"agent_unit": "--x", "process_names": [], "nope": 1}`)
-	r := s.aforo("estado", "--json")
+	r := s.cli("status", "--json")
 	var st summary
 	s.parse(r, &st)
 	if r.code != 0 || st.ReserveMB != 4096 || st.Agents.Limit != 4 || st.Heavy.Slots != 4 {
@@ -274,44 +274,44 @@ func TestInvalidConfigWarnsAndUsesDefaults(t *testing.T) { // S11
 		}
 	}
 	s.config("{nope")
-	if r := s.aforo("estado"); r.code != 0 || !strings.Contains(r.errOut, "config.json") {
+	if r := s.cli("status"); r.code != 0 || !strings.Contains(r.errOut, "config.json") {
 		t.Errorf("broken JSON: %+v", r)
 	}
 }
 
-func TestXDGConfigHome(t *testing.T) { // S11
+func TestXDGConfigHome(t *testing.T) {
 	s := newSandbox(t)
 	s.idle(16*gb, 16)
 	cfg := filepath.Join(s.tmp, "cfg")
-	s.writeFile(filepath.Join(cfg, "aforo/config.json"), `{"reserve_mb": 3000}`, 0o644)
+	s.writeFile(filepath.Join(cfg, "agent-peace/config.json"), `{"reserve_mb": 3000}`, 0o644)
 	s.env["XDG_CONFIG_HOME"] = cfg
 	if got := s.status().ReserveMB; got != 3000 {
 		t.Errorf("reserve %d", got)
 	}
 }
 
-func TestCommands(t *testing.T) { // S12
+func TestCommands(t *testing.T) {
 	s := newSandbox(t)
 	s.idle(16*gb, 16).zram(16*gb, 0, 0, 0, 0)
-	plain, named := s.aforo(), s.aforo("estado")
+	plain, named := s.cli(), s.cli("status")
 	if plain.code != 0 || plain.out != named.out {
-		t.Errorf("no argument must be estado: %+v %+v", plain, named)
+		t.Errorf("no argument must be status: %+v %+v", plain, named)
 	}
-	for _, word := range []string{"Reserva", "zram", "Subagentes", "Comandos pesados", "Motivo"} {
+	for _, word := range []string{"Reserved", "zram", "Subagents", "Heavy commands", "Why"} {
 		if !strings.Contains(plain.out, word) {
-			t.Errorf("estado lacks %q:\n%s", word, plain.out)
+			t.Errorf("status lacks %q:\n%s", word, plain.out)
 		}
 	}
-	for _, flag := range []string{"ayuda", "--help"} {
-		r := s.aforo(flag)
-		for _, command := range []string{"estado", "agente", "pesado", "servicio", "instalar", "desinstalar"} {
+	for _, flag := range []string{"help", "--help"} {
+		r := s.cli(flag)
+		for _, command := range []string{"status", "subagent", "heavy", "service", "install", "uninstall"} {
 			if r.code != 0 || !strings.Contains(r.out, command) {
 				t.Errorf("%s lacks %s: %+v", flag, command, r)
 			}
 		}
 	}
-	for _, args := range [][]string{{"nada"}, {"instalar", "--nada"}, {"agente", "--mantener"}} {
-		if r := s.aforo(args...); r.code != 2 || !strings.Contains(r.errOut, "aforo ayuda") || r.out != "" {
+	for _, args := range [][]string{{"nada"}, {"install", "--nada"}, {"subagent", "--keep"}} {
+		if r := s.cli(args...); r.code != 2 || !strings.Contains(r.errOut, "agent-peace help") || r.out != "" {
 			t.Errorf("%v: %+v", args, r)
 		}
 	}
@@ -320,16 +320,16 @@ func TestCommands(t *testing.T) { // S12
 	}
 }
 
-func TestEstadoGrantsNothing(t *testing.T) { // S7
+func TestStatusGrantsNothing(t *testing.T) {
 	s := newSandbox(t)
 	s.machine(16*gb, 16, 5*gb)
-	s.aforo()
+	s.cli()
 	if a := s.agent(); !a.Allowed {
 		t.Errorf("%+v", a)
 	}
 }
 
-// S17. The fake tree is as large as a busy laptop: 600 processes, 8 subagents.
+// Every question must be fast. The fake tree is as large as a busy laptop: 600 processes, 8 subagents.
 func TestAnswersAreFast(t *testing.T) {
 	s := newSandbox(t)
 	m := s.idle(64*gb, 16)
@@ -337,11 +337,11 @@ func TestAnswersAreFast(t *testing.T) {
 	for pid := 1000; pid < 1600; pid++ {
 		m.process(proc{pid: pid, comm: "node", argv: []string{"node", "server.js"}})
 	}
-	for _, args := range [][]string{{"agente"}, {"pesado"}} {
+	for _, args := range [][]string{{"subagent"}, {"heavy"}} {
 		var times []time.Duration
 		for range 7 {
 			start := time.Now()
-			s.aforoIn("cargo build", args...)
+			s.cliIn("cargo build", args...)
 			times = append(times, time.Since(start))
 		}
 		slices.Sort(times)
@@ -349,5 +349,14 @@ func TestAnswersAreFast(t *testing.T) {
 		if times[3] > 50*time.Millisecond {
 			t.Errorf("%s takes %v", args[0], times[3])
 		}
+	}
+}
+
+// The help offers `agent-peace [status] [--json]`.
+func TestJSONWithoutCommand(t *testing.T) {
+	s := newSandbox(t)
+	s.idle(16*gb, 16)
+	if r := s.cli("--json"); r.code != 0 {
+		t.Errorf("%+v", r)
 	}
 }

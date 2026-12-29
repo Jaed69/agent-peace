@@ -1,6 +1,6 @@
 package main
 
-// S10, S18: the pi extension, run by node with a fake pi object.
+// The pi extension, run by node with a fake pi object.
 
 import (
 	"bytes"
@@ -30,8 +30,8 @@ type extensionTest struct {
 }
 
 const (
-	yes = `{"allowed":true,"running":1,"limit":4,"reason":"hay cupo","approval":"a1"}`
-	no  = `{"allowed":false,"running":3,"limit":3,"reason":"no alcanza la memoria"}`
+	yes = `{"allowed":true,"running":1,"limit":4,"reason":"there is room","approval":"a1"}`
+	no  = `{"allowed":false,"running":3,"limit":3,"reason":"not enough memory"}`
 )
 
 func newExtensionTest(t *testing.T, answers ...string) *extensionTest {
@@ -43,7 +43,7 @@ func newExtensionTest(t *testing.T, answers ...string) *extensionTest {
 	e := &extensionTest{sandbox: s, node: node, log: filepath.Join(s.tmp, "args.log"),
 		stdin: filepath.Join(s.tmp, "stdin.log"), answers: filepath.Join(s.tmp, "answers")}
 	s.writeFile(e.answers, strings.Join(answers, "\n")+"\n", 0o644)
-	s.env["AFORO_BIN"] = s.script("fake-aforo", `input=$(cat)
+	s.env["AGENT_PEACE_BIN"] = s.script("fake-program", `input=$(cat)
 printf '%s\n' "$*" >> "`+e.log+`"
 printf '%s\n' "$input" >> "`+e.stdin+`"
 n=$(wc -l < "`+e.log+`")
@@ -51,16 +51,16 @@ line=$(sed -n "${n}p" "`+e.answers+`")
 [ -n "$line" ] || line=$(tail -n 1 "`+e.answers+`")
 printf '%s\n' "$line"
 `)
-	s.writeFile(filepath.Join(s.home, ".local/state/aforo/on.json"), `{"todos":true}`, 0o600)
-	s.env["AFORO_RETRY_MS"] = "10"
-	s.env["AFORO_WAIT_MS"] = "2000"
+	s.writeFile(filepath.Join(s.home, ".local/state/agent-peace/on.json"), `{"all":true}`, 0o600)
+	s.env["AGENT_PEACE_RETRY_MS"] = "10"
+	s.env["AGENT_PEACE_WAIT_MS"] = "2000"
 	return e
 }
 
 func (e *extensionTest) play(steps ...act) []outcome {
 	e.t.Helper()
 	input, _ := json.Marshal(steps)
-	cmd := exec.Command(e.node, "testdata/harness.mjs", "extension/aforo.ts")
+	cmd := exec.Command(e.node, "testdata/harness.mjs", "extension/agent-peace.ts")
 	cmd.Env = e.environ()
 	cmd.Stdin = bytes.NewReader(input)
 	var out, errOut bytes.Buffer
@@ -106,7 +106,7 @@ func TestExtensionAllows(t *testing.T) {
 		}
 	}
 	calls := e.asked()
-	want := []string{"agente --json", "agente --json --mantener a1", "pesado --json --mantener a1", "pesado --json --mantener a1"}
+	want := []string{"subagent --json", "subagent --json --keep a1", "heavy --json --keep a1", "heavy --json --keep a1"}
 	if len(calls) != 4 {
 		t.Fatalf("%q", calls)
 	}
@@ -123,20 +123,20 @@ func TestExtensionAllows(t *testing.T) {
 func TestExtensionForgetsFinishedCalls(t *testing.T) {
 	e := newExtensionTest(t, yes)
 	e.play(spawn, act{"end": "s1"}, act{"tool": "subagent_run", "id": "s2"})
-	if calls := e.asked(); len(calls) != 2 || strings.Contains(calls[1], "--mantener") {
+	if calls := e.asked(); len(calls) != 2 || strings.Contains(calls[1], "--keep") {
 		t.Errorf("%q", calls)
 	}
 }
 
 func TestExtensionRetriesThenBlocks(t *testing.T) {
 	e := newExtensionTest(t, no)
-	e.env["AFORO_RETRY_MS"], e.env["AFORO_WAIT_MS"] = "5000", "25000"
-	e.env["AFORO_HARNESS_SKIP_PAUSES"] = "1"
+	e.env["AGENT_PEACE_RETRY_MS"], e.env["AGENT_PEACE_WAIT_MS"] = "5000", "25000"
+	e.env["AGENT_PEACE_HARNESS_SKIP_PAUSES"] = "1"
 	got := e.play(spawn)
 	if got[0].Result == nil || !got[0].Result.Block {
 		t.Fatalf("%+v", got)
 	}
-	for _, part := range []string{"3", "no alcanza la memoria", "reintenta", "never work around"} {
+	for _, part := range []string{"3", "not enough memory", "retry", "never work around"} {
 		if !strings.Contains(got[0].Result.Reason, part) {
 			t.Errorf("reason lacks %q: %s", part, got[0].Result.Reason)
 		}
@@ -155,7 +155,7 @@ func TestExtensionPassesWhenRoomAppears(t *testing.T) {
 
 func TestExtensionAbort(t *testing.T) {
 	e := newExtensionTest(t, no)
-	e.env["AFORO_RETRY_MS"], e.env["AFORO_WAIT_MS"] = "5000", "45000"
+	e.env["AGENT_PEACE_RETRY_MS"], e.env["AGENT_PEACE_WAIT_MS"] = "5000", "45000"
 	got := e.play(act{"tool": "subagent_run", "abortAfterMs": 300})
 	if got[0].Result == nil || !got[0].Result.Block || got[0].Ms > 3000 {
 		t.Errorf("%+v", got)
@@ -172,11 +172,11 @@ func TestExtensionFailsOpen(t *testing.T) {
 	} {
 		e := newExtensionTest(t, no)
 		if body == "" {
-			e.env["AFORO_BIN"] = filepath.Join(e.tmp, "nowhere")
+			e.env["AGENT_PEACE_BIN"] = filepath.Join(e.tmp, "nowhere")
 		} else {
-			e.env["AFORO_BIN"] = e.script("broken", body)
+			e.env["AGENT_PEACE_BIN"] = e.script("broken", body)
 		}
-		e.env["AFORO_TIMEOUT_MS"] = "200"
+		e.env["AGENT_PEACE_TIMEOUT_MS"] = "200"
 		if got := e.play(spawn, bash("cargo build")); got[0].Result != nil || got[1].Result != nil || got[0].Ms > 2000 {
 			t.Errorf("%s: %+v", name, got)
 		}
@@ -221,10 +221,10 @@ func TestExtensionPrefilterKnowsExtraPatterns(t *testing.T) {
 }
 
 // End to end: the real CLI, three sibling spawns, room for one.
-func TestExtensionWithTheRealAforo(t *testing.T) {
+func TestExtensionWithTheRealProgram(t *testing.T) {
 	e := newExtensionTest(t, yes)
 	self, _ := os.Executable()
-	e.env["AFORO_BIN"] = self
+	e.env["AGENT_PEACE_BIN"] = self
 	roomForOne(e.sandbox, 2)
 	got := e.play(spawn, act{"tool": "subagent_run", "id": "s2"}, act{"tool": "subagent_run", "id": "s3"})
 	blocked := 0
@@ -236,7 +236,7 @@ func TestExtensionWithTheRealAforo(t *testing.T) {
 	if got[0].Result != nil || blocked != 2 {
 		t.Errorf("%d blocked: %+v", blocked, got)
 	}
-	if !strings.Contains(got[1].Result.Reason, "el límite es 3") {
+	if !strings.Contains(got[1].Result.Reason, "limit 3") {
 		t.Errorf("%s", got[1].Result.Reason)
 	}
 }
@@ -248,13 +248,13 @@ func TestTheChatKeyMatchesBetweenProgramAndExtension(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	e.env["AFORO_BIN"] = self
-	e.writeFile(filepath.Join(e.home, ".local/state/aforo/install.json"), `{"agent_homes":["x"],"settings":{}}`, 0o600)
+	e.env["AGENT_PEACE_BIN"] = self
+	e.writeFile(filepath.Join(e.home, ".local/state/agent-peace/install.json"), `{"agent_homes":["x"],"settings":{}}`, 0o600)
 	m := e.idle(32*gb, 16)
 	m.write("proc/sys/kernel/random/boot_id", "1111-aaaa\n")
 	m.memory(100 * mb) // nothing fits, so a call that is held is refused
-	e.env["AFORO_WAIT_MS"] = "0"
-	got := e.play(act{"command": "activar", "cwd": e.tmp}, spawn)
+	e.env["AGENT_PEACE_WAIT_MS"] = "0"
+	got := e.play(act{"command": "on", "cwd": e.tmp}, spawn)
 	if on := e.switched(); len(on.Chats) != 1 || !strings.HasSuffix(on.Chats[0], ":4200:1111-aaaa") {
 		t.Fatalf("%+v %q", on, e.notices)
 	}

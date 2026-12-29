@@ -426,7 +426,7 @@ func classify(words []string, extra []*regexp.Regexp, followShells bool, depth i
 		return notHeavy
 	}
 	name, args := words[0], words[1:]
-	if name == "aforo" || asksForHelp(name, args) {
+	if name == "agent-peace" || asksForHelp(name, args) {
 		return notHeavy
 	}
 	if slices.Contains(shellNames, name) || name == "eval" {

@@ -35,7 +35,7 @@ const (
 	// has ended: a background call is never released.
 	stepSeconds = 60
 	// Early samples may cost 1/sampleShare of a core (0.33 %), with room for the
-	// few that a new job gets. Under the 0.5 % of S31 with everything else.
+	// few that a new job gets. With everything else it stays under 0.5 % while jobs run.
 	sampleShare = 300
 	sampleBurst = 20 * time.Second
 )
@@ -268,7 +268,7 @@ func (c *ceiling) learn() {
 		err = appendHistory(runs)
 	}
 	if err != nil {
-		fmt.Fprintf(c.warn, "aforo: no pude anotar lo aprendido: %v\n", err)
+		fmt.Fprintf(c.warn, "agent-peace: could not record what was learned: %v\n", err)
 	}
 }
 
@@ -306,7 +306,7 @@ func (c *ceiling) nudgeIn(wait time.Duration) {
 // --- history ---
 
 func historyPath() string {
-	return filepath.Join(xdgDir("XDG_STATE_HOME", ".local/state"), "aforo/history.jsonl")
+	return filepath.Join(xdgDir("XDG_STATE_HOME", ".local/state"), "agent-peace/history.jsonl")
 }
 
 // loadHistory is empty if there is no history, or if it is damaged: it starts
@@ -417,7 +417,7 @@ func heavyLoadOf(l *ledger, history []pastRun, running []labelled, use []jobUse,
 	return load
 }
 
-// --- `aforo aprendido` ---
+// --- `agent-peace learned` ---
 
 type known struct {
 	Label         string  `json:"label"`
@@ -455,22 +455,22 @@ func learned(project string, every bool) []known {
 
 func printLearned(out io.Writer, list []known) {
 	if len(list) == 0 {
-		fmt.Fprintln(out, "aforo todavía no ha aprendido nada aquí: aprende de los comandos pesados que aprueba "+
-			"mientras está encendido en todo (--todos). Lo de otras carpetas: aforo aprendido --todos")
+		fmt.Fprintln(out, "agent-peace has learned nothing here yet: it learns from the heavy commands it approves "+
+			"while it is on for everything (--all). Other folders: agent-peace learned --all")
 		return
 	}
 	here := currentProject()
-	fmt.Fprintln(out, "aforo: lo que calcula para cada comando pesado (el proyecto es una huella de su carpeta)")
+	fmt.Fprintln(out, "agent-peace: what it expects each heavy command to take (a project is a fingerprint of its folder)")
 	for _, k := range list {
 		project := k.Project
 		if project == here {
-			project += " (esta carpeta)"
+			project += " (this folder)"
 		}
 		note := ""
 		if k.FewSamples {
-			note = "; pocas muestras: como mínimo lo de un comando desconocido"
+			note = "; few samples: at least as much as an unknown command"
 		}
-		fmt.Fprintf(out, "  %s · proyecto %s: %s y %.1f núcleos (%d ejecuciones, la última %d s%s)\n",
+		fmt.Fprintf(out, "  %s · project %s: %s and %.1f cores (%d runs, the last %d s%s)\n",
 			k.Label, project, gigabytes(k.EstimateMB), k.EstimateCores, k.Runs, k.LastSeconds, note)
 	}
 }

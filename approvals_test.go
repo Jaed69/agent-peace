@@ -1,6 +1,6 @@
 package main
 
-// S7: approvals, so that simultaneous requests cannot overshoot.
+// Approvals, so that simultaneous requests cannot overshoot.
 
 import (
 	"bytes"
@@ -8,7 +8,9 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
+	"time"
 )
 
 // roomForOne: 4096 reserve + 1500 free fits exactly one more subagent.
@@ -27,7 +29,7 @@ func TestSimultaneousRequestsGetOneApproval(t *testing.T) {
 			var commands []*exec.Cmd
 			var outputs [3]bytes.Buffer
 			for i := range outputs {
-				cmd := s.command("", "agente", "--json")
+				cmd := s.command("", "subagent", "--json")
 				cmd.Stdout = &outputs[i]
 				if err := cmd.Start(); err != nil {
 					t.Fatal(err)
@@ -99,7 +101,7 @@ func TestKeptApprovalDoesNotExpire(t *testing.T) {
 	first := s.agent()
 	for _, now := range []int{1015, 1030, 1045} {
 		m.uptime(now)
-		if a := s.agent("--mantener", first.Approval); a.Allowed {
+		if a := s.agent("--keep", first.Approval); a.Allowed {
 			t.Errorf("at %d the kept approval expired: %+v", now, a)
 		}
 	}
@@ -116,7 +118,7 @@ func TestFallbackIsAPrivateFolderInTemp(t *testing.T) {
 	if first, second := s.agent(), s.agent(); !first.Allowed || second.Allowed {
 		t.Errorf("%+v %+v", first, second)
 	}
-	folders, _ := filepath.Glob(filepath.Join(s.tmp, "aforo-*"))
+	folders, _ := filepath.Glob(filepath.Join(s.tmp, "agent-peace-*"))
 	if len(folders) != 1 {
 		t.Fatalf("%v", folders)
 	}
@@ -128,7 +130,7 @@ func TestFallbackIsAPrivateFolderInTemp(t *testing.T) {
 func TestCorruptStateIsReset(t *testing.T) {
 	s := newSandbox(t)
 	roomForOne(s, 2)
-	s.writeFile(filepath.Join(s.run, "aforo/approvals.json"), "garbage", 0o600)
+	s.writeFile(filepath.Join(s.run, "agent-peace/approvals.json"), "garbage", 0o600)
 	if a := s.agent(); !a.Allowed {
 		t.Errorf("%+v", a)
 	}
@@ -137,7 +139,7 @@ func TestCorruptStateIsReset(t *testing.T) {
 func TestUnusableStateFolderFailsOpen(t *testing.T) {
 	s := newSandbox(t)
 	roomForOne(s, 2)
-	s.writeFile(filepath.Join(s.run, "aforo"), "not a folder", 0o600)
+	s.writeFile(filepath.Join(s.run, "agent-peace"), "not a folder", 0o600)
 	for range 2 {
 		if a := s.agent(); !a.Allowed {
 			t.Errorf("%+v", a)
@@ -148,8 +150,73 @@ func TestUnusableStateFolderFailsOpen(t *testing.T) {
 func TestExitCodeAndPlainText(t *testing.T) {
 	s := newSandbox(t)
 	roomForOne(s, 2)
-	yes, no := s.aforo("agente"), s.aforo("agente")
-	if yes.code != 0 || no.code != 1 || !strings.HasPrefix(yes.out, "sí") || !strings.HasPrefix(no.out, "no") {
+	yes, no := s.cli("subagent"), s.cli("subagent")
+	if yes.code != 0 || no.code != 1 || !strings.HasPrefix(yes.out, "yes") || !strings.HasPrefix(no.out, "no") {
 		t.Errorf("%+v %+v", yes, no)
+	}
+}
+
+// Two slots. The job of B was matched to the approval of A, so A's owner keeps
+// an approval that sits with a process. When B's job ends, A still needs its place.
+func TestKeepRenewsAMatchedApproval(t *testing.T) {
+	s := newSandbox(t)
+	m, first, second := otherJobTookIt(s)
+	for _, now := range []int{1015, 1030} {
+		m.uptime(now)
+		var a reply
+		s.parse(s.cliIn("npm test", "heavy", "--json", "--keep", first.Approval, "--keep", second.Approval), &a)
+		if a.Allowed {
+			t.Fatalf("at %d: %+v", now, a)
+		}
+	}
+	m.process(proc{pid: 60, argv: []string{"true"}, start: 1002})
+	s.cli("release", second.Approval)
+	s.onlyOneFits("the first call is still waiting to run its job")
+}
+
+func TestHeldLockFailsOpenWithinASecond(t *testing.T) {
+	s := newSandbox(t)
+	roomForOne(s, 2)
+	s.agent() // creates the folder; no place is left
+	lock, err := os.OpenFile(filepath.Join(s.run, "agent-peace/lock"), os.O_RDWR, 0o600)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer lock.Close()
+	if err := syscall.Flock(int(lock.Fd()), syscall.LOCK_EX); err != nil {
+		t.Fatal(err)
+	}
+	for _, args := range [][]string{{"subagent", "--json"}, {"release", "x"}} {
+		cmd := s.command("", args...)
+		timer := time.AfterFunc(8*time.Second, func() { _ = cmd.Process.Kill() })
+		start := time.Now()
+		r := s.exec(cmd)
+		timer.Stop()
+		if took := time.Since(start); r.code != 0 || took < 900*time.Millisecond || took > 3*time.Second {
+			t.Errorf("%v: %+v after %v", args, r, took)
+		}
+		if args[0] == "subagent" {
+			var a reply
+			s.parse(r, &a)
+			if !a.Allowed {
+				t.Errorf("%+v", a)
+			}
+		}
+	}
+}
+
+func TestMissingRuntimeDirUsesTheFallback(t *testing.T) {
+	s := newSandbox(t)
+	roomForOne(s, 2)
+	missing := filepath.Join(s.tmp, "nope")
+	s.env["XDG_RUNTIME_DIR"] = missing
+	if first, second := s.agent(), s.agent(); !first.Allowed || second.Allowed {
+		t.Errorf("%+v %+v", first, second)
+	}
+	if folders, _ := filepath.Glob(filepath.Join(s.tmp, "agent-peace-*")); len(folders) != 1 {
+		t.Errorf("fallback folder: %v", folders)
+	}
+	if _, err := os.Stat(missing); err == nil {
+		t.Error("the missing folder was created")
 	}
 }

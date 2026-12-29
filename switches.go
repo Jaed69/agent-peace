@@ -1,6 +1,6 @@
 package main
 
-// Where aforo is on. It is off until the user says where: a chat, a project or
+// Where agent-peace is on. It is off until the user says where: a chat, a project or
 // everything. The extension reads the same file before doing anything, so that
 // a chat where it is off starts no process. No file means off everywhere.
 
@@ -18,13 +18,13 @@ import (
 )
 
 type switches struct {
-	Todos    bool     `json:"todos,omitempty"`
+	All      bool     `json:"all,omitempty"`
 	Chats    []string `json:"chats,omitempty"`    // see chatKey
 	Projects []string `json:"projects,omitempty"` // real paths: the folder and below
 }
 
 func switchesPath() string {
-	return filepath.Join(xdgDir("XDG_STATE_HOME", ".local/state"), "aforo/on.json")
+	return filepath.Join(xdgDir("XDG_STATE_HOME", ".local/state"), "agent-peace/on.json")
 }
 
 // readSwitches is all off without a file. One that cannot be read or is damaged
@@ -38,13 +38,13 @@ func readSwitches() (on switches, err error) {
 		err = json.Unmarshal(data, &on)
 	}
 	if err != nil {
-		return switches{}, fmt.Errorf("no puedo leer %s (%w); corrígelo o bórralo", switchesPath(), err)
+		return switches{}, fmt.Errorf("cannot read %s (%w); fix or delete it", switchesPath(), err)
 	}
 	return on, nil
 }
 
 func (s switches) write() error {
-	if !s.Todos && len(s.Chats) == 0 && len(s.Projects) == 0 {
+	if !s.All && len(s.Chats) == 0 && len(s.Projects) == 0 {
 		if err := os.Remove(switchesPath()); !errors.Is(err, fs.ErrNotExist) {
 			return err
 		}
@@ -137,10 +137,10 @@ func currentChat(from int, names []string) string {
 	return r.chatKey(r.processes().chatOf(from, names))
 }
 
-// toggle is `aforo activar` and `aforo apagar`.
+// toggle is `agent-peace on` and `agent-peace off`.
 func toggle(activate bool, opts options, out, errOut io.Writer) int {
 	fail := func(err error) int {
-		fmt.Fprintln(errOut, "aforo:", err)
+		fmt.Fprintln(errOut, "agent-peace:", err)
 		return 1
 	}
 	if activate {
@@ -149,17 +149,17 @@ func toggle(activate bool, opts options, out, errOut io.Writer) int {
 			return fail(err)
 		}
 		if len(record.AgentHomes) == 0 {
-			return fail(errors.New("no está instalado; primero: aforo instalar"))
+			return fail(errors.New("not installed; first: agent-peace install"))
 		}
 	}
 	cfg := loadConfig(errOut)
 	switch {
-	case opts.flags["--todos"]:
+	case opts.flags["--all"]:
 		if activate {
 			return activateEverything(cfg, out, errOut)
 		}
 		return deactivateEverything(cfg, out, errOut)
-	case opts.flags["--proyecto"]:
+	case opts.flags["--project"]:
 		dir, err := realFolder()
 		if err != nil {
 			return fail(err)
@@ -178,18 +178,18 @@ func toggle(activate bool, opts options, out, errOut io.Writer) int {
 			return fail(err)
 		}
 		if activate {
-			fmt.Fprintf(out, "aforo encendido en el proyecto %s (esa carpeta y lo de dentro). Se recuerda hasta: aforo apagar --proyecto\n", dir)
+			fmt.Fprintf(out, "agent-peace is on for the project %s (that folder and below). Remembered until: agent-peace off --project\n", dir)
 			return 0
 		}
 		if !was && len(others) > 0 {
-			return fail(fmt.Errorf("esta carpeta está encendida por el proyecto %s; para apagarlo, corre allí: aforo apagar --proyecto", others[0]))
+			return fail(fmt.Errorf("this folder is on through the project %s; to turn it off, run there: agent-peace off --project", others[0]))
 		}
-		fmt.Fprintf(out, "aforo apagado en el proyecto %s.\n", dir)
+		fmt.Fprintf(out, "agent-peace is off for the project %s.\n", dir)
 	default:
 		chat := currentChat(opts.asker.chat, cfg.ProcessNames)
 		if chat == "" {
-			return fail(errors.New("aquí no hay ningún chat de pi. Dentro de un chat escribe /aforo activar (o apagar); " +
-				"o di dónde: --proyecto (esta carpeta) o --todos (todo)"))
+			return fail(errors.New("no pi chat here. Inside a chat type /agent-peace on (or off); " +
+				"or say where: --project (this folder) or --all (everything)"))
 		}
 		if err := changeSwitches(func(on *switches) {
 			on.Chats = slices.DeleteFunc(on.Chats, func(key string) bool { return key == chat })
@@ -200,10 +200,10 @@ func toggle(activate bool, opts options, out, errOut io.Writer) int {
 			return fail(err)
 		}
 		if activate {
-			fmt.Fprintln(out, "aforo encendido en este chat y sus subagentes. Se olvida al cerrarlo; antes: aforo apagar")
+			fmt.Fprintln(out, "agent-peace is on for this chat and its subagents. Forgotten when the chat closes; before that: agent-peace off")
 			return 0
 		}
-		fmt.Fprintln(out, "aforo apagado para este chat.")
+		fmt.Fprintln(out, "agent-peace is off for this chat.")
 	}
 	sayStillOn(out, opts.asker.chat, cfg)
 	return 0
@@ -216,25 +216,25 @@ func sayStillOn(out io.Writer, from int, cfg config) {
 		return
 	}
 	var why []string
-	if on.Todos {
-		why = append(why, "todo (aforo apagar --todos)")
+	if on.All {
+		why = append(why, "everything (agent-peace off --all)")
 	}
 	if chat := currentChat(from, cfg.ProcessNames); chat != "" && slices.Contains(on.Chats, chat) {
-		why = append(why, "este chat (aforo apagar)")
+		why = append(why, "this chat (agent-peace off)")
 	}
 	if dir, err := realFolder(); err == nil {
 		for _, project := range on.covering(dir) {
-			why = append(why, "el proyecto "+project+" (aforo apagar --proyecto allí)")
+			why = append(why, "the project "+project+" (agent-peace off --project there)")
 		}
 	}
 	if len(why) > 0 {
-		fmt.Fprintf(out, "Aquí sigue encendido por: %s. Apágalo solo si el usuario lo pide.\n", strings.Join(why, ", "))
+		fmt.Fprintf(out, "Still on here through: %s. Turn it off only if the user asks.\n", strings.Join(why, ", "))
 	}
 }
 
-// onReport is where aforo is on, for `aforo estado`.
+// onReport is where agent-peace is on, for `agent-peace status`.
 type onReport struct {
-	Todos    bool     `json:"todos"`
+	All      bool     `json:"all"`
 	ThisChat bool     `json:"this_chat"`
 	Chats    int      `json:"chats"` // including this one
 	Projects []string `json:"projects"`
@@ -247,26 +247,26 @@ func (r *reader) whereOn(from int, cfg config) (onReport, error) {
 	if len(chats) > 0 {
 		chat = currentChat(from, cfg.ProcessNames)
 	}
-	return onReport{on.Todos, slices.Contains(chats, chat), len(chats), append([]string{}, liveProjects(on.Projects)...)}, err
+	return onReport{on.All, slices.Contains(chats, chat), len(chats), append([]string{}, liveProjects(on.Projects)...)}, err
 }
 
 func (o onReport) text() string {
 	var where []string
-	if o.Todos {
-		where = append(where, "todo (--todos)")
+	if o.All {
+		where = append(where, "everything (--all)")
 	}
 	others := o.Chats
 	if o.ThisChat {
-		where, others = append(where, "este chat"), others-1
+		where, others = append(where, "this chat"), others-1
 	}
 	if others > 0 {
-		where = append(where, fmt.Sprintf("%d chat(s) más", others))
+		where = append(where, fmt.Sprintf("%d more chat(s)", others))
 	}
 	for _, project := range o.Projects {
-		where = append(where, "proyecto "+project)
+		where = append(where, "project "+project)
 	}
 	if len(where) == 0 {
-		return "Apagado: no frena nada. Para encenderlo: aforo activar (este chat), --proyecto o --todos"
+		return "Off: nothing is held. To turn it on: agent-peace on (this chat), --project or --all"
 	}
-	return "Encendido en: " + strings.Join(where, " · ")
+	return "On for: " + strings.Join(where, " · ")
 }

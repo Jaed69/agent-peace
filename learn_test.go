@@ -1,6 +1,6 @@
 package main
 
-// S31: what heavy commands really take is learned from their own runs, and used
+// What heavy commands really take is learned from their own runs, and used
 // to decide the next ones.
 
 import (
@@ -26,7 +26,7 @@ type learnedRun struct {
 }
 
 func (s *sandbox) historyPath() string {
-	return filepath.Join(s.home, ".local/state/aforo/history.jsonl")
+	return filepath.Join(s.home, ".local/state/agent-peace/history.jsonl")
 }
 
 func (s *sandbox) history() []learnedRun {
@@ -71,7 +71,7 @@ func (s *sandbox) project(name string) string {
 // heavyIn asks from a project folder.
 func (s *sandbox) heavyIn(dir, command string, args ...string) reply {
 	s.t.Helper()
-	cmd := s.command(command, append([]string{"pesado", "--json"}, args...)...)
+	cmd := s.command(command, append([]string{"heavy", "--json"}, args...)...)
 	cmd.Dir = dir
 	var a reply
 	s.parse(s.exec(cmd), &a)
@@ -102,7 +102,7 @@ func (s *sandbox) sampled(memoryMB int) func() bool {
 				MemoryMB int `json:"memory_mb"`
 			} `json:"watch"`
 		}
-		_ = json.Unmarshal([]byte(s.read(filepath.Join(s.run, "aforo/approvals.json"))), &l)
+		_ = json.Unmarshal([]byte(s.read(filepath.Join(s.run, "agent-peace/approvals.json"))), &l)
 		for _, w := range l.Watch {
 			if w.MemoryMB >= memoryMB {
 				return true
@@ -149,7 +149,7 @@ func TestApprovedJobIsLearnedWhenItEnds(t *testing.T) {
 	if r.Label != "cargo build" || r.Project != projectHash(dir) || r.MemoryMB != 2000 || r.Seconds != 39 {
 		t.Errorf("%+v", r)
 	}
-	text := st.sandbox.read(st.historyPath()) + st.sandbox.read(filepath.Join(st.run, "aforo/approvals.json"))
+	text := st.sandbox.read(st.historyPath()) + st.sandbox.read(filepath.Join(st.run, "agent-peace/approvals.json"))
 	for _, private := range []string{"secret", "hunter2", "features", "TOKEN"} {
 		if strings.Contains(text, private) {
 			t.Errorf("stored %q: %s", private, text)
@@ -167,7 +167,7 @@ func TestACallThatEndsGivesTheDuration(t *testing.T) {
 	eventually(t, "sampled", st.sampled(800))
 	st.m.uptime(1051)
 	st.m.end(50)
-	st.aforo("liberar", a.Approval)
+	st.cli("release", a.Approval)
 	eventually(t, "written", func() bool { return len(st.history()) == 1 })
 	if r := st.history()[0]; r.Label != "cargo build" || r.Seconds != 50 {
 		t.Errorf("%+v", r)
@@ -200,7 +200,7 @@ func TestOnlyApprovedJobsAreLearned(t *testing.T) {
 	st.m.uptime(1010)
 	st.running()
 	time.Sleep(300 * time.Millisecond)
-	st.aforo("liberar", a.Approval) // the approved command ended before anyone saw it
+	st.cli("release", a.Approval) // the approved command ended before anyone saw it
 	st.m.end(50)
 	time.Sleep(300 * time.Millisecond)
 	if runs := st.history(); len(runs) != 0 {
@@ -208,7 +208,7 @@ func TestOnlyApprovedJobsAreLearned(t *testing.T) {
 	}
 }
 
-// S18: nothing to learn, so /proc is never walked. Opening a FIFO with no
+// Nothing to learn, so /proc is never walked. Opening a FIFO with no
 // writer would hang the service.
 func TestAtRestTheServiceDoesNotWalkProcesses(t *testing.T) {
 	st := newServiceTest(t)
@@ -256,7 +256,7 @@ func TestDamagedHistoryIsStartedAgain(t *testing.T) {
 	if a := st.heavyIn(dir, "cargo build"); !a.Allowed {
 		t.Fatalf("%+v", a)
 	}
-	if r := st.aforo("aprendido"); r.code != 0 || !strings.Contains(r.out, "todavía") {
+	if r := st.cli("learned"); r.code != 0 || !strings.Contains(r.out, "nothing here yet") {
 		t.Errorf("%+v", r)
 	}
 	st.m.process(cargo(50, 1001, 900))
@@ -394,14 +394,14 @@ func TestYoungKnownJobNeedsNoWait(t *testing.T) {
 	}
 }
 
-func TestAprendidoListsWhatItKnows(t *testing.T) {
+func TestLearnedListsWhatItKnows(t *testing.T) {
 	s := newSandbox(t)
 	dir := s.project("very-private-name")
 	s.seed(past(dir, "cargo build", 3000, 4), past(dir, "cargo build", 2000, 6))
-	cmd := s.command("", "aprendido")
+	cmd := s.command("", "learned")
 	cmd.Dir = dir
 	r := s.exec(cmd)
-	for _, word := range []string{"cargo build", projectHash(dir), "2 ", "3.5 GB", "7.2 núcleos"} {
+	for _, word := range []string{"cargo build", projectHash(dir), "2 ", "3.5 GB", "7.2 cores"} {
 		if r.code != 0 || !strings.Contains(r.out, word) {
 			t.Errorf("lacks %q: %+v", word, r)
 		}
@@ -415,21 +415,21 @@ func TestAprendidoListsWhatItKnows(t *testing.T) {
 		EstimateMB     int     `json:"estimate_mb"`
 		EstimateCores  float64 `json:"estimate_cores"`
 	}
-	s.parse(s.runFrom(dir, "aprendido", "--json"), &list)
+	s.parse(s.runFrom(dir, "learned", "--json"), &list)
 	if len(list) != 1 || list[0].Runs != 2 || list[0].EstimateMB != 3600 || list[0].EstimateCores != 7.2 {
 		t.Errorf("%+v", list)
 	}
-	if help := s.aforo("ayuda"); !strings.Contains(help.out, "aprendido") {
+	if help := s.cli("help"); !strings.Contains(help.out, "learned") {
 		t.Errorf("%s", help.out)
 	}
 }
 
 func TestUninstallRemovesTheHistory(t *testing.T) {
 	it := newInstallTest(t)
-	it.ok("instalar")
+	it.ok("install")
 	it.seed(past(it.tmp, "npm test", 100, 1))
-	it.ok("desinstalar")
-	if it.exists(".local/state/aforo") {
+	it.ok("uninstall")
+	if it.exists(".local/state/agent-peace") {
 		t.Error("left behind")
 	}
 }
@@ -440,7 +440,7 @@ func TestExtensionAsksFromTheProjectFolder(t *testing.T) {
 	e := newExtensionTest(t, yes)
 	dir := e.project("chat-folder")
 	where := filepath.Join(e.tmp, "where")
-	e.env["AFORO_BIN"] = e.script("where", "pwd > "+where+"\ncat >/dev/null\necho '"+yes+"'\n")
+	e.env["AGENT_PEACE_BIN"] = e.script("where", "pwd > "+where+"\ncat >/dev/null\necho '"+yes+"'\n")
 	e.play(act{"tool": "bash", "input": act{"command": "cargo build"}, "cwd": dir})
 	if got := strings.TrimSpace(e.sandbox.read(where)); got != dir {
 		t.Errorf("asked from %q", got)

@@ -35,7 +35,7 @@ func xdgDir(variable, fallback string) string {
 }
 
 func configPath() string {
-	return filepath.Join(xdgDir("XDG_CONFIG_HOME", ".config"), "aforo", "config.json")
+	return filepath.Join(xdgDir("XDG_CONFIG_HOME", ".config"), "agent-peace", "config.json")
 }
 
 func loadConfig(warn io.Writer) config {
@@ -51,7 +51,7 @@ func parseConfig(data []byte, warn io.Writer) config {
 	cfg := defaultConfig()
 	var raw map[string]json.RawMessage
 	if err := json.Unmarshal(data, &raw); err != nil {
-		fmt.Fprintf(warn, "aforo: %s no es JSON válido; uso los valores normales\n", configPath())
+		fmt.Fprintf(warn, "agent-peace: %s is not valid JSON; using the defaults\n", configPath())
 		return cfg
 	}
 	keys := make([]string, 0, len(raw))
@@ -93,11 +93,11 @@ func parseConfig(data []byte, warn io.Writer) config {
 				cfg.ProcessNames = names
 			}
 		default:
-			fmt.Fprintf(warn, "aforo: %s: no conozco la clave %q\n", configPath(), key)
+			fmt.Fprintf(warn, "agent-peace: %s: unknown key %q\n", configPath(), key)
 			continue
 		}
 		if !valid {
-			fmt.Fprintf(warn, "aforo: %s: valor no válido en %q; uso el normal\n", configPath(), key)
+			fmt.Fprintf(warn, "agent-peace: %s: invalid value for %q; using the default\n", configPath(), key)
 		}
 	}
 	return cfg

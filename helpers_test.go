@@ -1,7 +1,7 @@
 package main
 
 // Fake machines and a sandboxed environment. Nothing here touches the real HOME.
-// The test binary doubles as the CLI (AFORO_AS_CLI=1), so tests go through the
+// The test binary doubles as the CLI (AGENT_PEACE_AS_CLI=1), so tests go through the
 // public interface without building anything else.
 
 import (
@@ -17,13 +17,13 @@ import (
 )
 
 const (
-	gb           = 1024 * 1024 // in kB
-	mb           = 1024        // in kB
-	thisLaptopKB = 15624624
+	gb       = 1024 * 1024 // in kB
+	mb       = 1024        // in kB
+	laptopKB = 15624624    // MemTotal of a 16 GB laptop
 )
 
 func TestMain(m *testing.M) {
-	if os.Getenv("AFORO_AS_CLI") == "1" {
+	if os.Getenv("AGENT_PEACE_AS_CLI") == "1" {
 		os.Exit(run(os.Args[1:], os.Stdin, os.Stdout, os.Stderr))
 	}
 	os.Exit(m.Run())
@@ -48,7 +48,7 @@ func newSandbox(t *testing.T) *sandbox {
 	}
 	s.env = map[string]string{
 		"HOME": s.home, "PATH": s.bin + ":/usr/bin:/bin", "XDG_RUNTIME_DIR": s.run,
-		"TMPDIR": tmp, "AFORO_ROOT": s.root, "AFORO_AS_CLI": "1", "LANG": "C.UTF-8",
+		"TMPDIR": tmp, "AGENT_PEACE_ROOT": s.root, "AGENT_PEACE_AS_CLI": "1", "LANG": "C.UTF-8",
 	}
 	return s
 }
@@ -66,7 +66,7 @@ func (s *sandbox) writeFile(path, content string, mode os.FileMode) {
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 		s.t.Fatal(err)
 	}
-	// Atomic, because a running `aforo servicio` may be reading it.
+	// Atomic, because a running `agent-peace service` may be reading it.
 	scratch := path + ".new"
 	if err := os.WriteFile(scratch, []byte(content), mode); err != nil {
 		s.t.Fatal(err)
@@ -89,7 +89,7 @@ func (s *sandbox) read(path string) string {
 }
 
 func (s *sandbox) config(json string) {
-	s.writeFile(filepath.Join(s.home, ".config/aforo/config.json"), json, 0o644)
+	s.writeFile(filepath.Join(s.home, ".config/agent-peace/config.json"), json, 0o644)
 }
 
 // script puts a shell script on the sandbox PATH.
@@ -127,14 +127,14 @@ func (s *sandbox) exec(cmd *exec.Cmd) result {
 	return result{cmd.ProcessState.ExitCode(), out.String(), errOut.String()}
 }
 
-func (s *sandbox) aforoIn(stdin string, args ...string) result {
+func (s *sandbox) cliIn(stdin string, args ...string) result {
 	s.t.Helper()
 	return s.exec(s.command(stdin, args...))
 }
 
-func (s *sandbox) aforo(args ...string) result {
+func (s *sandbox) cli(args ...string) result {
 	s.t.Helper()
-	return s.aforoIn("", args...)
+	return s.cliIn("", args...)
 }
 
 type reply struct {
@@ -157,14 +157,14 @@ func (s *sandbox) parse(r result, into any) {
 func (s *sandbox) agent(args ...string) reply {
 	s.t.Helper()
 	var a reply
-	s.parse(s.aforo(append([]string{"agente", "--json"}, args...)...), &a)
+	s.parse(s.cli(append([]string{"subagent", "--json"}, args...)...), &a)
 	return a
 }
 
 func (s *sandbox) heavy(command string) reply {
 	s.t.Helper()
 	var a reply
-	s.parse(s.aforoIn(command, "pesado", "--json"), &a)
+	s.parse(s.cliIn(command, "heavy", "--json"), &a)
 	return a
 }
 
@@ -189,13 +189,13 @@ type summary struct {
 func (s *sandbox) status() summary {
 	s.t.Helper()
 	var st summary
-	s.parse(s.aforo("estado", "--json"), &st)
+	s.parse(s.cli("status", "--json"), &st)
 	return st
 }
 
 // forget drops granted approvals between independent questions.
 func (s *sandbox) forget() {
-	if err := os.RemoveAll(filepath.Join(s.run, "aforo")); err != nil {
+	if err := os.RemoveAll(filepath.Join(s.run, "agent-peace")); err != nil {
 		s.t.Fatal(err)
 	}
 }

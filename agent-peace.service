@@ -1,0 +1,13 @@
+# agent-peace: written by `agent-peace install`; `agent-peace uninstall` removes it.
+[Unit]
+Description=agent-peace: keeps the memory ceiling of coding agents in step with the machine
+
+[Service]
+ExecStart="{{PROGRAM}}" service
+# If the service dies, lift the ceiling it may have left.
+ExecStopPost=-"{{PROGRAM}}" service --release
+Restart=on-failure
+RestartSec=30
+
+[Install]
+WantedBy=default.target

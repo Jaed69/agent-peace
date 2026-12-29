@@ -196,7 +196,7 @@ func (r *reader) measureJobs(cfg config) []jobUse {
 		use[i].job, use[i].label = processID{job.pid, job.start}, jobName(r.argvOf(job.pid))
 		use[i].Name = use[i].label
 		if slices.Contains(groups.contained, job) {
-			use[i].Name += " (contenedor)"
+			use[i].Name += " (container)"
 		}
 		var kb int64
 		for _, cgroup := range feet[i].cgroups {
@@ -228,7 +228,7 @@ func (r *reader) measureJobs(cfg config) []jobUse {
 func jobName(argv []string) string {
 	words := normalise(argv)
 	if len(words) == 0 {
-		return "trabajo"
+		return "job"
 	}
 	name, found := words[0], 0
 	for _, word := range words[1:] {

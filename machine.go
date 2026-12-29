@@ -1,7 +1,7 @@
 package main
 
 // What the kernel says about this machine. Only /proc, /sys and cgroup files are
-// read, under $AFORO_ROOT, and a missing file just means "not available".
+// read, under $AGENT_PEACE_ROOT, and a missing file just means "not available".
 
 import (
 	"bytes"
@@ -21,7 +21,7 @@ type reader struct {
 }
 
 func newReader() *reader {
-	root := os.Getenv("AFORO_ROOT")
+	root := os.Getenv("AGENT_PEACE_ROOT")
 	if root == "" {
 		root = "/"
 	}

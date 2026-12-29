@@ -33,7 +33,7 @@ func parseObject(data []byte) (*object, error) {
 	if match := firstIndent.FindSubmatch(data); match != nil {
 		o.indent = string(match[1])
 	}
-	notObject := errors.New("no es un objeto JSON válido")
+	notObject := errors.New("is not a valid JSON object")
 	if !json.Valid(data) {
 		return nil, notObject
 	}
@@ -104,7 +104,7 @@ func (o *object) encode() []byte {
 
 // writeAtomic replaces path in one step, so nobody ever reads half a file.
 func writeAtomic(path string, data []byte, mode os.FileMode) error {
-	temp, err := os.CreateTemp(filepath.Dir(path), ".aforo-*")
+	temp, err := os.CreateTemp(filepath.Dir(path), ".agent-peace-*")
 	if err != nil {
 		return err
 	}
@@ -119,10 +119,11 @@ func writeAtomic(path string, data []byte, mode os.FileMode) error {
 	return err
 }
 
-// dockerJSON adds or removes aforo's cgroup-parent in a Docker daemon.json,
+// dockerJSON adds or removes our cgroup-parent in a Docker daemon.json,
 // read from in and written to out.
 func dockerJSON(remove bool, in io.Reader, out, errOut io.Writer) int {
-	const key, ours = "cgroup-parent", `"aforo-docker.slice"`
+	const key, ours = "cgroup-parent", `"agent_peace_docker.slice"`
+	const formerly = `"aforo-docker.slice"` // the first name of the tool
 	data, err := io.ReadAll(in)
 	if err != nil {
 		return 1
@@ -133,22 +134,27 @@ func dockerJSON(remove bool, in io.Reader, out, errOut io.Writer) int {
 	}
 	o, err := parseObject(source)
 	if err != nil {
-		io.WriteString(errOut, "aforo: daemon.json "+err.Error()+"; no lo toco\n")
+		io.WriteString(errOut, "agent-peace: daemon.json "+err.Error()+"; leaving it alone\n")
 		return 1
 	}
 	o.newline = true
 	value, has := o.get(key)
+	if has && string(value) == formerly {
+		o.set(key, json.RawMessage(ours))
+		value = json.RawMessage(ours)
+		data = o.encode()
+	}
 	// A result that was not written whole must not replace the file.
 	write := func(result []byte) int {
 		if _, err := out.Write(result); err != nil {
-			io.WriteString(errOut, "aforo: no pude escribir el resultado: "+err.Error()+"\n")
+			io.WriteString(errOut, "agent-peace: could not write the result: "+err.Error()+"\n")
 			return 1
 		}
 		return 0
 	}
 	switch {
 	case has && string(value) != ours && !remove:
-		io.WriteString(errOut, "aforo: daemon.json ya tiene cgroup-parent "+string(value)+"; no lo cambio\n")
+		io.WriteString(errOut, "agent-peace: daemon.json already has cgroup-parent "+string(value)+"; not changing it\n")
 		return 3
 	case remove && (!has || string(value) != ours):
 		return write(data)

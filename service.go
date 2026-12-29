@@ -1,6 +1,6 @@
 package main
 
-// `aforo servicio`: keeps the memory ceiling of the agents in step with the
+// `agent-peace service`: keeps the memory ceiling of the agents in step with the
 // machine. It sleeps until the kernel reports memory pressure, or a slow tick.
 // It starts systemctl only to change something, and writes one small record in
 // the runtime folder (memory, not disk) with what the unit had before.
@@ -44,7 +44,7 @@ func pressureEvents(file string) (<-chan struct{}, error) {
 	var fs syscall.Statfs_t
 	if err := syscall.Fstatfs(fd, &fs); err != nil || int64(fs.Type) != procSuperMagic {
 		syscall.Close(fd)
-		return nil, fmt.Errorf("%s no es un archivo de presión del kernel", file)
+		return nil, fmt.Errorf("%s is not a kernel pressure file", file)
 	}
 	if _, err := syscall.Write(fd, append([]byte(psiTrigger), 0)); err != nil {
 		syscall.Close(fd)
@@ -139,13 +139,13 @@ func (r *reader) unitCgroup(unit string) (string, bool) {
 }
 
 // errNoManager: there is no user service manager to talk to, so nothing runs under it.
-var errNoManager = errors.New("no hay gestor de servicios del usuario")
+var errNoManager = errors.New("no user service manager")
 
 // The bus socket is not there, as opposed to a manager that refused or failed.
 var unreachable = regexp.MustCompile(`Failed to connect to .*(No such file or directory|No medium found|not defined)`)
 
 // errNoUnit: the unit does not exist, so it has no limits.
-var errNoUnit = errors.New("la unidad ya no existe")
+var errNoUnit = errors.New("the unit no longer exists")
 
 var notFound = regexp.MustCompile(`Unit \S+ not found`)
 
@@ -175,7 +175,7 @@ func setProperties(unit string, properties ...string) error {
 	return runSystemctl(append([]string{"set-property", "--runtime", unit}, properties...)...)
 }
 
-// limits is what a unit had before aforo changed it.
+// limits is what a unit had before agent-peace changed it.
 type limits struct {
 	Unit   string `json:"unit"` // "" means nothing was changed
 	High   string `json:"memory_high"`
@@ -186,21 +186,21 @@ func limitsPath() string { return filepath.Join(stateDir(), "ceiling.json") }
 
 // readLimits is empty only if there is no record. One that cannot be read, or is
 // damaged, is an error: what the unit had is unknown, not "nothing was changed".
-func readLimits() (limits, error) {
+func readLimits(path string) (limits, error) {
 	var l limits
-	data, err := os.ReadFile(limitsPath())
+	data, err := os.ReadFile(path)
 	if errors.Is(err, fs.ErrNotExist) {
 		return l, nil
 	}
 	if err != nil { // it may be whole: no advice to delete it
-		return limits{}, fmt.Errorf("no puedo leer el registro de los límites anteriores: %w", err)
+		return limits{}, fmt.Errorf("cannot read the record of the previous limits: %w", err)
 	}
 	err = json.Unmarshal(data, &l)
 	if err == nil && (l.Unit == "" || l.High == "") {
-		err = errors.New("está incompleto")
+		err = errors.New("it is incomplete")
 	}
 	if err != nil {
-		return limits{}, fmt.Errorf("%s está dañado (%w); revisa los límites de la unidad y bórralo", limitsPath(), err)
+		return limits{}, fmt.Errorf("%s is damaged (%w); check the limits of the unit and delete it", path, err)
 	}
 	return l, nil
 }
@@ -227,8 +227,8 @@ func saveLimits(l limits) error {
 	return writeAtomic(limitsPath(), data, 0o600)
 }
 
-func forgetLimits() error {
-	if err := os.Remove(limitsPath()); !errors.Is(err, fs.ErrNotExist) {
+func forgetLimits(path string) error {
+	if err := os.Remove(path); !errors.Is(err, fs.ErrNotExist) {
 		return err
 	}
 	return nil
@@ -236,14 +236,14 @@ func forgetLimits() error {
 
 // restoreLimits gives a unit back what it had. The record stays unless it worked
 // or the unit is gone.
-func restoreLimits(l limits) error {
+func restoreLimits(l limits, path string) error {
 	if l.Unit == "" {
 		return nil
 	}
 	if err := setProperties(l.Unit, "MemoryHigh="+l.High, "CPUWeight="+l.Weight); err != nil && !errors.Is(err, errNoUnit) {
 		return err
 	}
-	return forgetLimits()
+	return forgetLimits(path)
 }
 
 type ceiling struct {
@@ -265,7 +265,7 @@ type ceiling struct {
 }
 
 func newCeiling(warn io.Writer) *ceiling {
-	before, _ := readLimits() // tick reports a damaged one
+	before, _ := readLimits(limitsPath()) // tick reports a damaged one
 	return &ceiling{r: newReader(), warn: warn, cfg: defaultConfig(), before: before}
 }
 
@@ -297,12 +297,12 @@ func (c *ceiling) tick() {
 	if c.lastMB == 0 {
 		properties = append([]string{"CPUWeight=60"}, properties...)
 	}
-	saved, err := readLimits()
+	saved, err := readLimits(limitsPath())
 	if c.before.Unit == "" {
 		if err != nil {
 			// The unit may still hold our values: they are not what it had.
 			if !c.reported {
-				fmt.Fprintf(c.warn, "aforo: %v\n", err)
+				fmt.Fprintf(c.warn, "agent-peace: %v\n", err)
 				c.reported = true
 			}
 			return
@@ -310,15 +310,15 @@ func (c *ceiling) tick() {
 		c.before, c.reported = c.r.limitsOf(c.cfg.AgentUnit, dir), false
 	}
 	// Recorded first: what cannot be undone is not changed. Written only if the
-	// record is missing or differs (`--soltar` by hand removes it).
+	// record is missing or differs (`--release` by hand removes it).
 	if err != nil || saved != c.before {
 		if err := saveLimits(c.before); err != nil {
-			fmt.Fprintf(c.warn, "aforo: no puedo anotar los límites anteriores: %v\n", err)
+			fmt.Fprintf(c.warn, "agent-peace: cannot record the previous limits: %v\n", err)
 			return
 		}
 	}
 	if err := setProperties(c.cfg.AgentUnit, properties...); err != nil {
-		fmt.Fprintf(c.warn, "aforo: %v\n", err)
+		fmt.Fprintf(c.warn, "agent-peace: %v\n", err)
 		return
 	}
 	c.lastMB = value
@@ -326,21 +326,21 @@ func (c *ceiling) tick() {
 
 // release forgets the unit only if it got its own limits back.
 func (c *ceiling) release() bool {
-	if err := restoreLimits(c.before); err != nil {
-		fmt.Fprintf(c.warn, "aforo: %v\n", err)
+	if err := restoreLimits(c.before, limitsPath()); err != nil {
+		fmt.Fprintf(c.warn, "agent-peace: %v\n", err)
 		return false
 	}
 	c.before, c.lastMB = limits{}, 0
 	return true
 }
 
-// releaseCeiling undoes what a service that died left behind.
-func releaseCeiling() error {
-	before, err := readLimits()
+// releaseCeiling undoes what a service that died left behind, from its record.
+func releaseCeiling(record string) error {
+	before, err := readLimits(record)
 	if err != nil {
 		return err
 	}
-	return restoreLimits(before)
+	return restoreLimits(before, record)
 }
 
 func serve(warn io.Writer) {
@@ -354,10 +354,10 @@ func serve(warn io.Writer) {
 	events, err := pressureEvents(c.r.path("proc/pressure/memory"))
 	interval := calmInterval
 	if err != nil {
-		fmt.Fprintf(warn, "aforo: sin avisos de presión de memoria (%v); reviso cada %v\n", err, noPSIInterval)
+		fmt.Fprintf(warn, "agent-peace: no memory pressure events (%v); checking every %v\n", err, noPSIInterval)
 		interval = noPSIInterval
 	}
-	if test, err := time.ParseDuration(os.Getenv("AFORO_INTERVALO")); err == nil && test > 0 {
+	if test, err := time.ParseDuration(os.Getenv("AGENT_PEACE_INTERVAL")); err == nil && test > 0 {
 		interval = test
 	}
 	c.every = interval
@@ -370,7 +370,7 @@ func serve(warn io.Writer) {
 	}
 	// The job starts just after its approval: look once it has had time to.
 	if err := listen(func() { time.AfterFunc(min(pressureGap, c.every), c.wake) }); err != nil {
-		fmt.Fprintf(warn, "aforo: no puedo recibir avisos (%v); los trabajos cortos se me pueden escapar\n", err)
+		fmt.Fprintf(warn, "agent-peace: cannot be woken (%v); short jobs may be missed\n", err)
 	}
 	defer os.Remove(wakePath())
 	loop(events, wake, stop, interval, pressureGap, func() {

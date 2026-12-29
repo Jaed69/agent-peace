@@ -1,6 +1,6 @@
 package main
 
-// S8: heavy commands take turns.
+// Heavy commands take turns.
 
 import (
 	"path/filepath"
@@ -166,7 +166,7 @@ func TestExtraPatterns(t *testing.T) {
 func TestSlots(t *testing.T) {
 	s := newSandbox(t)
 	for _, c := range []struct{ totalKB, cores, want int }{
-		{8 * gb, 4, 1}, {8 * gb, 8, 2}, {16 * gb, 16, 4}, {thisLaptopKB, 16, 4}, {32 * gb, 16, 4}, {64 * gb, 32, 4}, {256 * gb, 128, 4},
+		{8 * gb, 4, 1}, {8 * gb, 8, 2}, {16 * gb, 16, 4}, {laptopKB, 16, 4}, {32 * gb, 16, 4}, {64 * gb, 32, 4}, {256 * gb, 128, 4},
 	} {
 		s.idle(c.totalKB, c.cores)
 		if got := s.status().Heavy.Slots; got != c.want {
@@ -194,14 +194,14 @@ func TestOneJobPerTree(t *testing.T) {
 	}
 }
 
-func TestShellsTextAndAforoDoNotCount(t *testing.T) {
+func TestShellsTextAndItsOwnCallsDoNotCount(t *testing.T) {
 	s := newSandbox(t)
 	m := s.idle(32*gb, 16)
 	for pid, argv := range [][]string{
 		{"/bin/bash", "-c", "pytest -n 4"},
 		{"sh", "-c", "cargo build"},
 		{"grep", "cargo build"},
-		{"/h/.local/bin/aforo", "pesado"},
+		{"/h/.local/bin/agent-peace", "heavy"},
 		{"vim", "pytest"},
 	} {
 		m.process(proc{pid: pid + 10, argv: argv})
@@ -261,5 +261,69 @@ func TestWithNothingRunningItIsAlwaysAllowed(t *testing.T) {
 	s.machine(4*gb, 2, 100*mb).pressure("memory", 99)
 	if first, second := s.heavy("cargo build"), s.heavy("cargo build"); !first.Allowed || second.Allowed {
 		t.Errorf("%+v %+v", first, second)
+	}
+}
+
+// Naming a program is not running it.
+func TestNamingAProgramIsNotHeavy(t *testing.T) {
+	s := newSandbox(t)
+	s.idle(16*gb, 16)
+	for _, command := range []string{
+		"command -v pytest", "command -V pytest && echo ok",
+		"case \"$1\" in\n  pytest) echo x;;\nesac",
+		"cargo build --help", "docker build --help", "npm test --help",
+	} {
+		if s.heavy(command).Heavy {
+			t.Errorf("heavy: %q", command)
+		}
+	}
+}
+
+// A job that stays on must not keep the only turn for hours.
+func TestLongLivedJobDoesNotHoldTheTurn(t *testing.T) {
+	s := newSandbox(t)
+	for _, argv := range [][]string{
+		{"docker", "compose", "up", "--build"}, {"npm run build --watch"}, {"npm test"},
+	} {
+		s.forget()
+		m := s.idle(laptopKB, 16)
+		m.process(proc{pid: 10, argv: argv, start: 5})
+		m.uptime(40000)
+		if a := s.heavy("pytest -n 4"); !a.Allowed {
+			t.Errorf("%q: %+v", argv, a)
+		}
+	}
+}
+
+func TestOldJobsStopCounting(t *testing.T) { // 30 min, or 5 min if it stays on by nature
+	s := newSandbox(t)
+	running := func(ageSeconds int, argv ...string) int {
+		m := s.idle(laptopKB, 16)
+		m.uptime(40000)
+		m.process(proc{pid: 10, argv: argv, start: 40000 - ageSeconds})
+		return s.status().Heavy.Running
+	}
+	if running(29*60, "cargo", "build") != 1 || running(31*60, "cargo", "build") != 0 {
+		t.Error("a job counts for 30 minutes")
+	}
+	for _, argv := range [][]string{
+		{"docker", "compose", "up", "--build"},
+		{"npm", "run", "build", "--watch"},
+		{"pnpm", "run", "test:watch"},
+		{"gradle", "build", "--continuous"},
+		{"pytest", "-n", "2", "--looponfail"},
+		{"npx", "playwright", "test", "--ui"},
+	} {
+		if running(4*60, argv...) != 1 || running(6*60, argv...) != 0 {
+			t.Errorf("%q stays on: it counts for 5 minutes", argv)
+		}
+	}
+	for _, argv := range [][]string{
+		{"docker", "compose", "up", "-d", "--build"},
+		{"npm", "test", "--watch=false"},
+	} {
+		if running(6*60, argv...) != 1 {
+			t.Errorf("%q ends by itself: it counts for 30 minutes", argv)
+		}
 	}
 }

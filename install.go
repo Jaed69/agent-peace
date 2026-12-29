@@ -1,9 +1,9 @@
 package main
 
-// `aforo instalar` and `desinstalar`, for the current user and without root.
+// `agent-peace install` and `uninstall`, for the current user and without root.
 // Installing only puts the program and the extension in place, turned off. What
 // every chat shares (the service, its limits and max_concurrency) changes only
-// with `aforo activar --todos`. The only agent settings file ever opened is
+// with `agent-peace on --all`. The only agent settings file ever opened is
 // subagents.json.
 
 import (
@@ -21,28 +21,45 @@ import (
 	"strings"
 )
 
-//go:embed aforo.service
+//go:embed agent-peace.service
 var unitTemplate string
 
-//go:embed extension/aforo.ts
+//go:embed extension/agent-peace.ts
 var extensionSource []byte
 
-// Marks that tell our files from someone else's with the same name.
-const (
-	binaryMarker    = "aforo:binary:5f0c2a"
-	unitMarker      = "# aforo:"
-	extensionMarker = "// aforo:"
-	concurrencyKey  = "max_concurrency"
+const concurrencyKey = "max_concurrency"
+
+// product is one name this tool has been installed under. The marks tell its
+// files from someone else's with the same name.
+type product struct {
+	name, serviceCommand                      string
+	binaryMarker, unitMarker, extensionMarker string
+}
+
+var (
+	current = product{"agent-peace", "service", "agent-peace:binary:9c41d7", "# agent-peace:", "// agent-peace:"}
+	// former is the first name: installing gives back what that install changed.
+	former = product{"aforo", "servicio", "aforo:binary:5f0c2a", "# aforo:", "// aforo:"}
 )
 
-type places struct{ binary, unit, record, agentHome string }
+type places struct {
+	product
+	binary, unit, record, switches, history, ceiling, agentHome string
+}
 
-func locate() places {
+func locate() places { return locateAs(current) }
+
+func locateAs(tool product) places {
 	home, _ := os.UserHomeDir()
+	state := filepath.Join(xdgDir("XDG_STATE_HOME", ".local/state"), tool.name)
 	p := places{
-		binary: filepath.Join(home, ".local/bin/aforo"),
-		unit:   filepath.Join(xdgDir("XDG_CONFIG_HOME", ".config"), "systemd/user/aforo.service"),
-		record: filepath.Join(xdgDir("XDG_STATE_HOME", ".local/state"), "aforo/install.json"),
+		product:  tool,
+		binary:   filepath.Join(home, ".local/bin", tool.name),
+		unit:     filepath.Join(xdgDir("XDG_CONFIG_HOME", ".config"), "systemd/user", tool.name+".service"),
+		record:   filepath.Join(state, "install.json"),
+		switches: filepath.Join(state, "on.json"),
+		history:  filepath.Join(state, "history.jsonl"),
+		ceiling:  filepath.Join(stateDirOf(tool.name), "ceiling.json"),
 	}
 	switch {
 	case os.Getenv("GENTLE_PI_AGENT_HOME") != "":
@@ -58,8 +75,11 @@ func locate() places {
 	return p
 }
 
-func extensionPath(agentHome string) string { return filepath.Join(agentHome, "extensions/aforo.ts") }
-func settingsPath(agentHome string) string  { return filepath.Join(agentHome, "subagents.json") }
+func (p places) extension(agentHome string) string {
+	return filepath.Join(agentHome, "extensions", p.name+".ts")
+}
+
+func settingsPath(agentHome string) string { return filepath.Join(agentHome, "subagents.json") }
 
 // previous is what max_concurrency was before we set it.
 type previous struct {
@@ -71,7 +91,7 @@ type previous struct {
 	Created  bool   `json:"created"` // the file did not exist
 }
 
-// ours reports whether aforo wrote this value.
+// ours reports whether agent-peace wrote this value.
 func (p previous) ours(value string) bool {
 	return value == p.Set || p.Replaced != "" && value == p.Replaced
 }
@@ -101,10 +121,10 @@ func readRecord(path string) (installRecord, error) {
 		err = json.Unmarshal(data, &record)
 	}
 	if err == nil && (len(record.AgentHomes) == 0 || record.Settings == nil) {
-		err = errors.New("está incompleto")
+		err = errors.New("it is incomplete")
 	}
 	if err != nil {
-		return empty, fmt.Errorf("%s está dañado (%w); corrígelo, o bórralo y revisa tú %s", path, err, concurrencyKey)
+		return empty, fmt.Errorf("%s is damaged (%w); fix it, or delete it and check %s yourself", path, err, concurrencyKey)
 	}
 	return record, nil
 }
@@ -122,7 +142,7 @@ func put(path string, data []byte, mode os.FileMode) []step {
 		info.Mode().IsRegular() && bytes.Equal(current, data) {
 		return nil
 	}
-	return []step{{"escribir " + path, func() error {
+	return []step{{"write " + path, func() error {
 		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 			return err
 		}
@@ -130,7 +150,7 @@ func put(path string, data []byte, mode os.FileMode) []step {
 	}}}
 }
 
-// foreign reports a file that exists and was not written by aforo.
+// foreign reports a file that exists and was not written by agent-peace.
 func foreign(path string, ours func([]byte) bool) error {
 	data, err := os.ReadFile(path)
 	switch {
@@ -139,14 +159,16 @@ func foreign(path string, ours func([]byte) bool) error {
 	case err != nil:
 		return err
 	case !ours(data):
-		return fmt.Errorf("%s ya existe y no es de aforo; muévelo o bórralo tú", path)
+		return fmt.Errorf("%s exists and agent-peace did not write it; move or delete it yourself", path)
 	}
 	return nil
 }
 
-func isBinary(data []byte) bool    { return bytes.Contains(data, []byte(binaryMarker)) }
-func isUnit(data []byte) bool      { return bytes.HasPrefix(data, []byte(unitMarker)) }
-func isExtension(data []byte) bool { return bytes.HasPrefix(data, []byte(extensionMarker)) }
+func (p places) isBinary(data []byte) bool { return bytes.Contains(data, []byte(p.binaryMarker)) }
+func (p places) isUnit(data []byte) bool   { return bytes.HasPrefix(data, []byte(p.unitMarker)) }
+func (p places) isExtension(data []byte) bool {
+	return bytes.HasPrefix(data, []byte(p.extensionMarker))
+}
 
 // readSettings returns the file's object, its mode and whether it exists.
 func readSettings(path string) (*object, os.FileMode, bool, error) {
@@ -163,7 +185,7 @@ func readSettings(path string) (*object, os.FileMode, bool, error) {
 	}
 	o, err := parseObject(data)
 	if err != nil {
-		return nil, 0, false, fmt.Errorf("%s %w; corrígelo primero", path, err)
+		return nil, 0, false, fmt.Errorf("%s %w; fix it first", path, err)
 	}
 	return o, info.Mode().Perm(), true, nil
 }
@@ -180,10 +202,10 @@ func systemctl(args ...string) step {
 	return step{"systemctl --user " + strings.Join(args, " "), func() error { return runSystemctl(args...) }}
 }
 
-func serviceRunning() bool {
+func serviceRunning(tool product) bool {
 	r := newReader()
 	for pid := range r.processes() {
-		if argv := r.argv(pid); len(argv) > 1 && filepath.Base(argv[0]) == "aforo" && argv[1] == "servicio" {
+		if argv := r.argv(pid); len(argv) > 1 && filepath.Base(argv[0]) == tool.name && argv[1] == tool.serviceCommand {
 			return true
 		}
 	}
@@ -192,11 +214,11 @@ func serviceRunning() bool {
 
 // unlessGone lets uninstall go on when there is no service manager and no
 // service: there is nothing to stop. gone then does by hand what is left.
-func unlessGone(s step, gone func() error) step {
+func unlessGone(tool product, s step, gone func() error) step {
 	apply := s.apply
 	s.apply = func() error {
 		err := apply()
-		if errors.Is(err, errNoManager) && !serviceRunning() {
+		if errors.Is(err, errNoManager) && !serviceRunning(tool) {
 			return gone()
 		}
 		return err
@@ -209,14 +231,14 @@ func carryOut(steps []step, dryRun bool, out, errOut io.Writer) int {
 	code := 0
 	for _, s := range steps {
 		if dryRun {
-			fmt.Fprintln(out, "haría:", s.text)
+			fmt.Fprintln(out, "would:", s.text)
 			continue
 		}
 		if err := s.apply(); err != nil {
-			fmt.Fprintln(errOut, "aforo:", err)
+			fmt.Fprintln(errOut, "agent-peace:", err)
 			code = 1
 		} else {
-			fmt.Fprintln(out, "hecho:", s.text)
+			fmt.Fprintln(out, "done:", s.text)
 		}
 	}
 	return code
@@ -232,15 +254,22 @@ func install(dryRun bool, out, errOut io.Writer) int {
 	record, recordErr := readRecord(p.record)
 	on, switchesErr := readSwitches()
 	problems := errors.Join(err, recordErr, switchesErr,
-		foreign(p.binary, isBinary), foreign(extensionPath(p.agentHome), isExtension))
+		foreign(p.binary, p.isBinary), foreign(p.extension(p.agentHome), p.isExtension))
+	if problems != nil {
+		fmt.Fprintf(errOut, "agent-peace: nothing was installed.\n%v\n", problems)
+		return 1
+	}
+	if code := removeFormer(dryRun, out, errOut); code != 0 {
+		return code
+	}
 	if !slices.Contains(record.AgentHomes, p.agentHome) {
 		record.AgentHomes = append(record.AgentHomes, p.agentHome)
 	}
 	var keep []step
 	var change [][]step
-	if problems == nil && on.Todos { // the new program and settings take over
+	if on.All { // the new program and settings take over
 		keep, change, problems = sharedSteps(p, loadConfig(errOut), record)
-	} else if problems == nil {
+	} else {
 		// An older version turned everything on without the switch: it is given back.
 		keep = put(p.record, record.encode(), 0o600)
 		change, problems = sharedUndo(p, record, out)
@@ -250,23 +279,50 @@ func install(dryRun bool, out, errOut io.Writer) int {
 		}
 	}
 	if problems != nil {
-		fmt.Fprintf(errOut, "aforo: no instalé nada.\n%v\n", problems)
+		fmt.Fprintf(errOut, "agent-peace: nothing was installed.\n%v\n", problems)
 		return 1
 	}
-	files := append(put(p.binary, program, 0o755), put(extensionPath(p.agentHome), extensionSource, 0o644)...)
+	files := append(put(p.binary, program, 0o755), put(p.extension(p.agentHome), extensionSource, 0o644)...)
 	// The record goes first and alone: without it nothing could be restored. The
 	// settings only change once the files that need them are there.
-	code := runSteps(append([][]step{keep, files}, change...), dryRun, "aforo instalar", out, errOut)
+	code := runSteps(append([][]step{keep, files}, change...), dryRun, "agent-peace install", out, errOut)
 	if code == 0 && !dryRun {
-		fmt.Fprintln(out, "Listo. Las sesiones nuevas de pi ya tienen aforo; las abiertas, al reiniciarlas.")
-		if !on.Todos && len(on.Chats) == 0 && len(on.Projects) == 0 {
-			fmt.Fprintln(out, "Está apagado y no frena nada: enciéndelo con aforo activar (este chat), --proyecto o --todos.")
+		fmt.Fprintln(out, "Done. New pi sessions load agent-peace; open ones after a restart.")
+		if !on.All && len(on.Chats) == 0 && len(on.Projects) == 0 {
+			fmt.Fprintln(out, "It is off and holds nothing: turn it on with agent-peace on (this chat), --project or --all.")
 		}
 	}
 	return code
 }
 
-// ours reports a file that is there and was written by aforo.
+// removeFormer uninstalls what is left under the first name, giving back what it
+// changed, with the guarantees of uninstall.
+func removeFormer(dryRun bool, out, errOut io.Writer) int {
+	p := locateAs(former)
+	record, err := readRecord(p.record)
+	var groups [][]step
+	if err == nil {
+		groups, err = removal(p, record, out)
+	}
+	if err != nil {
+		fmt.Fprintf(errOut, "agent-peace: nothing was installed: the previous install, named %s, cannot be removed.\n%v\n", p.name, err)
+		return 1
+	}
+	if len(slices.Concat(groups...)) == 0 {
+		return 0
+	}
+	fmt.Fprintf(out, "Removing the previous install, named %s, first.\n", p.name)
+	if code := runSteps(groups, dryRun, "agent-peace install", out, errOut); code != 0 {
+		return code
+	}
+	config := filepath.Join(xdgDir("XDG_CONFIG_HOME", ".config"), p.name, "config.json")
+	if _, err := os.Stat(config); err == nil {
+		fmt.Fprintf(out, "Your settings in %s are not read any more: move them to %s\n", config, configPath())
+	}
+	return 0
+}
+
+// ours reports a file that is there and was written by agent-peace.
 func ours(path string, is func([]byte) bool) bool {
 	data, err := os.ReadFile(path)
 	return err == nil && is(data)
@@ -276,7 +332,7 @@ func ours(path string, is func([]byte) bool) bool {
 func runSteps(groups [][]step, dryRun bool, again string, out, errOut io.Writer) int {
 	for _, group := range groups {
 		if code := carryOut(group, dryRun, out, errOut); code != 0 {
-			fmt.Fprintln(errOut, "aforo: no terminé. Corrige lo de arriba y vuelve a correr:", again)
+			fmt.Fprintln(errOut, "agent-peace: not finished. Fix the above and run again:", again)
 			return code
 		}
 	}
@@ -288,7 +344,7 @@ func runSteps(groups [][]step, dryRun bool, again string, out, errOut io.Writer)
 // they were; it has to be done before change.
 func sharedSteps(p places, cfg config, record installRecord) (keep []step, change [][]step, err error) {
 	wanted := strconv.Itoa(cfg.MaxAgents)
-	problems := foreign(p.unit, isUnit)
+	problems := foreign(p.unit, p.isUnit)
 	var settingsSteps []step
 	var replaced []string // settings whose earlier value of ours is still in the file
 	for _, home := range record.AgentHomes {
@@ -316,7 +372,7 @@ func sharedSteps(p places, cfg config, record installRecord) (keep []step, chang
 		record.Settings[settings] = before
 		if !has || string(current) != wanted {
 			o.set(concurrencyKey, json.RawMessage(wanted))
-			settingsSteps = append(settingsSteps, step{fmt.Sprintf("poner %s = %s en %s", concurrencyKey, wanted, settings), func() error {
+			settingsSteps = append(settingsSteps, step{fmt.Sprintf("set %s = %s in %s", concurrencyKey, wanted, settings), func() error {
 				if err := os.MkdirAll(filepath.Dir(settings), 0o755); err != nil {
 					return err
 				}
@@ -337,10 +393,10 @@ func sharedSteps(p places, cfg config, record installRecord) (keep []step, chang
 			record.Settings[settings] = before
 		}
 		final := record.encode()
-		confirm = []step{{"confirmar en " + p.record, func() error { return writeAtomic(p.record, final, 0o600) }}}
+		confirm = []step{{"confirm in " + p.record, func() error { return writeAtomic(p.record, final, 0o600) }}}
 	}
-	unit := strings.ReplaceAll(unitTemplate, "{{AFORO}}", strings.ReplaceAll(p.binary, "%", "%%"))
-	service := []step{systemctl("daemon-reload"), systemctl("enable", "aforo.service"), systemctl("restart", "aforo.service")}
+	unit := strings.ReplaceAll(unitTemplate, "{{PROGRAM}}", strings.ReplaceAll(p.binary, "%", "%%"))
+	service := []step{systemctl("daemon-reload"), systemctl("enable", "agent-peace.service"), systemctl("restart", "agent-peace.service")}
 	return keep, [][]step{put(p.unit, []byte(unit), 0o644), settingsSteps, confirm, service}, nil
 }
 
@@ -349,28 +405,28 @@ func activateEverything(cfg config, out, errOut io.Writer) int {
 	record, err := readRecord(p.record)
 	var keep []step
 	var change [][]step
-	if err == nil && !ours(p.binary, isBinary) {
-		err = fmt.Errorf("falta %s; primero: aforo instalar", p.binary)
+	if err == nil && !ours(p.binary, p.isBinary) {
+		err = fmt.Errorf("%s is missing; first: agent-peace install", p.binary)
 	}
 	if err == nil {
 		keep, change, err = sharedSteps(p, cfg, record)
 	}
 	if err != nil {
-		fmt.Fprintf(errOut, "aforo: no cambié nada.\n%v\n", err)
+		fmt.Fprintf(errOut, "agent-peace: nothing was changed.\n%v\n", err)
 		return 1
 	}
-	// On as soon as anything may change, so that `apagar --todos` undoes it all.
-	flag := []step{{"encender aforo en todo", func() error { return changeSwitches(func(on *switches) { on.Todos = true }) }}}
-	code := runSteps(append([][]step{keep, flag}, change...), false, "aforo activar --todos (o aforo apagar --todos)", out, errOut)
+	// On as soon as anything may change, so that `apagar --all` undoes it all.
+	flag := []step{{"turn agent-peace on for everything", func() error { return changeSwitches(func(on *switches) { on.All = true }) }}}
+	code := runSteps(append([][]step{keep, flag}, change...), false, "agent-peace on --all (or agent-peace off --all)", out, errOut)
 	if code == 0 {
-		fmt.Fprintln(out, "aforo encendido en todo, también el techo de memoria, el peso de CPU y max_concurrency. "+
-			"Las sesiones de pi nuevas toman max_concurrency. Se quita con: aforo apagar --todos")
+		fmt.Fprintln(out, "agent-peace is on for everything, with the memory ceiling, the CPU weight and max_concurrency. "+
+			"New pi sessions pick up max_concurrency. Undo with: agent-peace off --all")
 	}
 	return code
 }
 
 func remove(path string) step {
-	return step{"quitar " + path, func() error { return os.Remove(path) }}
+	return step{"remove " + path, func() error { return os.Remove(path) }}
 }
 
 // restore undoes our max_concurrency, unless the user has changed it since.
@@ -384,13 +440,13 @@ func restore(path string, before previous, out io.Writer) ([]step, error) {
 		if has == before.Had && string(current) == string(before.Value) {
 			return nil, nil // already restored by an earlier run
 		}
-		fmt.Fprintf(out, "%s: cambiaste %s después; lo dejo como está\n", path, concurrencyKey)
+		fmt.Fprintf(out, "%s: you changed %s afterwards; leaving it as it is\n", path, concurrencyKey)
 		return nil, nil
 	}
-	text := "quitar " + concurrencyKey + " de " + path
+	text := "remove " + concurrencyKey + " from " + path
 	if before.Had {
 		o.set(concurrencyKey, before.Value)
-		text = fmt.Sprintf("devolver %s = %s en %s", concurrencyKey, before.Value, path)
+		text = fmt.Sprintf("restore %s = %s in %s", concurrencyKey, before.Value, path)
 	} else {
 		o.remove(concurrencyKey)
 	}
@@ -412,19 +468,20 @@ func sharedUndo(p places, record installRecord, out io.Writer) ([][]step, error)
 		problems = errors.Join(problems, err)
 		settings = append(settings, restored...)
 	}
-	if ours(p.unit, isUnit) {
+	if ours(p.unit, p.isUnit) {
 		// The unit file stays until the service is stopped and the ceiling lifted:
 		// a retry looks for it.
-		stop = []step{unlessGone(systemctl("disable", "--now", "aforo.service"), func() error {
-			wants := filepath.Join(filepath.Dir(p.unit), "default.target.wants/aforo.service")
+		stop = []step{unlessGone(p.product, systemctl("disable", "--now", p.name+".service"), func() error {
+			wants := filepath.Join(filepath.Dir(p.unit), "default.target.wants", p.name+".service")
 			if err := os.Remove(wants); !errors.Is(err, fs.ErrNotExist) {
 				return err
 			}
 			return nil
 		})}
 		// Without a manager there is no unit left that could hold a ceiling.
-		release = []step{unlessGone(step{"soltar el techo de memoria de los agentes", releaseCeiling}, forgetLimits)}
-		unit = []step{remove(p.unit), unlessGone(systemctl("daemon-reload"), func() error { return nil })}
+		release = []step{unlessGone(p.product, step{"lift the memory ceiling of the agents", func() error { return releaseCeiling(p.ceiling) }},
+			func() error { return forgetLimits(p.ceiling) })}
+		unit = []step{remove(p.unit), unlessGone(p.product, systemctl("daemon-reload"), func() error { return nil })}
 	}
 	return [][]step{settings, stop, release, unit}, problems
 }
@@ -437,7 +494,7 @@ func deactivateEverything(cfg config, out, errOut io.Writer) int {
 		groups, err = sharedUndo(p, record, out)
 	}
 	if err != nil {
-		fmt.Fprintf(errOut, "aforo: no cambié nada.\n%v\nDespués vuelve a correr: aforo apagar --todos\n", err)
+		fmt.Fprintf(errOut, "agent-peace: nothing was changed.\n%v\nThen run again: agent-peace off --all\n", err)
 		return 1
 	}
 	if len(record.Settings) > 0 {
@@ -445,50 +502,46 @@ func deactivateEverything(cfg config, out, errOut io.Writer) int {
 		groups = append(groups, put(p.record, record.encode(), 0o600))
 	}
 	// Last: it stays on until everything was given back.
-	groups = append(groups, []step{{"apagar aforo en todo", func() error {
-		return changeSwitches(func(on *switches) { on.Todos = false })
+	groups = append(groups, []step{{"turn agent-peace off for everything", func() error {
+		return changeSwitches(func(on *switches) { on.All = false })
 	}}})
-	if code := runSteps(groups, false, "aforo apagar --todos", out, errOut); code != 0 {
+	if code := runSteps(groups, false, "agent-peace off --all", out, errOut); code != 0 {
 		return code
 	}
-	fmt.Fprintln(out, "aforo apagado en todo.")
+	fmt.Fprintln(out, "agent-peace is off for everything.")
 	sayStillOn(out, 0, cfg)
 	return 0
 }
 
-func uninstall(dryRun bool, out, errOut io.Writer) int {
-	p := locate()
-	record, err := readRecord(p.record)
-	var groups [][]step
-	if err == nil {
-		groups, err = sharedUndo(p, record, out)
-	}
+// removal are the steps that take an install away: what it changed is given
+// back first, and the program and its record go last.
+func removal(p places, record installRecord, out io.Writer) ([][]step, error) {
+	groups, err := sharedUndo(p, record, out)
 	if err != nil {
-		fmt.Fprintf(errOut, "aforo: no quité nada.\n%v\nDespués vuelve a correr: aforo desinstalar\n", err)
-		return 1
+		return nil, err
 	}
 	var off, files, last []step
 	// Turned off everywhere before the files go.
-	if _, err := os.Stat(switchesPath()); err == nil {
-		off = []step{remove(switchesPath())}
+	if _, err := os.Stat(p.switches); err == nil {
+		off = []step{remove(p.switches)}
 	}
 	homes := record.AgentHomes
 	if !slices.Contains(homes, p.agentHome) {
 		homes = append(homes, p.agentHome)
 	}
 	for _, home := range homes {
-		if path := extensionPath(home); ours(path, isExtension) {
+		if path := p.extension(home); ours(path, p.isExtension) {
 			files = append(files, remove(path))
 		}
 	}
-	if ours(p.binary, isBinary) {
+	if ours(p.binary, p.isBinary) {
 		last = append(last, remove(p.binary))
 	}
-	if _, err := os.Stat(historyPath()); err == nil {
-		last = append(last, remove(historyPath()))
+	if _, err := os.Stat(p.history); err == nil {
+		last = append(last, remove(p.history))
 	}
 	if _, err := os.Stat(p.record); err == nil {
-		last = append(last, step{"quitar " + p.record, func() error {
+		last = append(last, step{"remove " + p.record, func() error {
 			err := os.Remove(p.record)
 			_ = os.Remove(filepath.Dir(p.record)) // only if empty
 			return err
@@ -497,9 +550,22 @@ func uninstall(dryRun bool, out, errOut io.Writer) int {
 	// The switch and the extension go right after the settings, before the service
 	// steps: if one of those fails, no new chat asks a tool that is half removed.
 	// The program and its record stay while anything else is left to undo.
-	groups = append(slices.Insert(groups, 1, off, files), last)
-	if len(slices.Concat(groups...)) == 0 {
-		fmt.Fprintln(out, "No había nada de aforo que quitar.")
+	return append(slices.Insert(groups, 1, off, files), last), nil
+}
+
+func uninstall(dryRun bool, out, errOut io.Writer) int {
+	p := locate()
+	record, err := readRecord(p.record)
+	var groups [][]step
+	if err == nil {
+		groups, err = removal(p, record, out)
 	}
-	return runSteps(groups, dryRun, "aforo desinstalar", out, errOut)
+	if err != nil {
+		fmt.Fprintf(errOut, "agent-peace: nothing was removed.\n%v\nThen run again: agent-peace uninstall\n", err)
+		return 1
+	}
+	if len(slices.Concat(groups...)) == 0 {
+		fmt.Fprintln(out, "There was nothing of agent-peace to remove.")
+	}
+	return runSteps(groups, dryRun, "agent-peace uninstall", out, errOut)
 }

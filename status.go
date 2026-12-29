@@ -1,6 +1,6 @@
 package main
 
-// `aforo estado`: what the machine can take now, and why.
+// `agent-peace status`: what the machine can take now, and why.
 
 import (
 	"fmt"
@@ -98,7 +98,7 @@ func status(cfg config, from int) report {
 	if err != nil {
 		result.OnProblem = err.Error()
 	}
-	if _, err := readLimits(); err != nil {
+	if _, err := readLimits(limitsPath()); err != nil {
 		result.CeilingProblem = err.Error()
 	}
 	a, h := &result.Agents, &result.Heavy
@@ -109,14 +109,14 @@ func status(cfg config, from int) report {
 	return result
 }
 
-// serviceCost is what `aforo servicio` itself takes, if it is running.
+// serviceCost is what `agent-peace service` itself takes, if it is running.
 func (r *reader) serviceCost(table processTable, now float64) *serviceReport {
 	for pid, p := range table {
-		if p.comm != "aforo" {
+		if p.comm != "agent-peace" {
 			continue
 		}
 		argv := r.argv(pid)
-		if len(argv) != 2 || path.Base(argv[0]) != "aforo" || argv[1] != "servicio" {
+		if len(argv) != 2 || path.Base(argv[0]) != "agent-peace" || argv[1] != "service" {
 			continue
 		}
 		cost := serviceReport{CPUSeconds: float64(p.cpuTicks) / ticksPerSecond}
@@ -138,58 +138,58 @@ func (s report) text() string {
 		}
 		return no
 	}
-	line("aforo: lo que aguanta esta máquina ahora")
+	line("agent-peace: what this machine can take now")
 	line("%s", s.On.text())
 	if s.OnProblem != "" {
 		line("  %s", s.OnProblem)
 	}
-	line("Máquina: %s de RAM, %d núcleos", gigabytes(s.TotalMB), s.Cores)
-	line("Reserva para el sistema: %s", gigabytes(s.ReserveMB))
-	line("Memoria libre: %s + %s que aporta zram = %s efectivos",
+	line("Machine: %s of RAM, %d cores", gigabytes(s.TotalMB), s.Cores)
+	line("Reserved for the system: %s", gigabytes(s.ReserveMB))
+	line("Free memory: %s + %s from zram = %s effective",
 		gigabytes(s.AvailableMB), gigabytes(s.ZramGainMB), gigabytes(s.EffectiveMB))
 	if s.Zram.SizeMB > 0 {
-		line("zram: %s usados de %s, comprime %.1f veces y ocupa %s de RAM",
+		line("zram: %s used of %s, compresses %.1f times and takes %s of RAM",
 			gigabytes(s.Zram.UsedMB), gigabytes(s.Zram.SizeMB), s.Zram.Ratio, gigabytes(s.Zram.MemoryMB))
 	} else {
-		line("zram: no hay")
+		line("zram: none")
 	}
 	if s.DiskSwapMB > 0 {
-		line("Swap en disco: %s usados de %s (solo red de seguridad, no cuenta); escribiendo %.0f MB/s",
+		line("Disk swap: %s used of %s (a safety net, not capacity); writing %.0f MB/s",
 			gigabytes(s.DiskSwapUsedMB), gigabytes(s.DiskSwapMB), s.DiskSwapMBs)
 	}
 	var sensors []string
 	if s.Temperature != nil {
-		sensors = append(sensors, fmt.Sprintf("CPU a %d °C", *s.Temperature))
+		sensors = append(sensors, fmt.Sprintf("CPU at %d °C", *s.Temperature))
 	}
 	if s.Battery != nil {
-		sensors = append(sensors, fmt.Sprintf("batería %d %% (%s)", s.Battery.Percent,
-			verdict(s.Battery.Discharging, "descargando", "conectada")))
+		sensors = append(sensors, fmt.Sprintf("battery %d %% (%s)", s.Battery.Percent,
+			verdict(s.Battery.Discharging, "discharging", "plugged in")))
 	}
-	sensors = append(sensors, fmt.Sprintf("espera en 10 s: memoria %.0f %%, disco %.0f %%, CPU %.0f %%",
+	sensors = append(sensors, fmt.Sprintf("waiting over 10 s: memory %.0f %%, disk %.0f %%, CPU %.0f %%",
 		s.Pressure["memory"], s.Pressure["io"], s.Pressure["cpu"]))
-	line("Estado: %s", strings.Join(sensors, " · "))
+	line("State: %s", strings.Join(sensors, " · "))
 	line("")
 	a := s.Agents
-	line("Subagentes: %d corriendo, %d por empezar, límite %d (máximo %d) → %s",
-		a.Running, a.Pending, a.Limit, a.Max, verdict(a.Allowed, "entra otro", "no entra otro"))
-	line("  Motivo: %s", a.Reason)
-	line("  Cada subagente se calcula en %s", gigabytes(a.CostMB))
+	line("Subagents: %d running, %d about to start, limit %d (at most %d) → %s",
+		a.Running, a.Pending, a.Limit, a.Max, verdict(a.Allowed, "one more fits", "no room for another"))
+	line("  Why: %s", a.Reason)
+	line("  Each subagent counts as %s", gigabytes(a.CostMB))
 	h := s.Heavy
-	line("Comandos pesados: %d en marcha, %d por empezar, máximo %d → %s",
-		h.Running, h.Pending, h.Slots, verdict(h.Allowed, "puede empezar otro", "hay que esperar"))
-	line("  Motivo: %s", h.Reason)
+	line("Heavy commands: %d running, %d about to start, at most %d → %s",
+		h.Running, h.Pending, h.Slots, verdict(h.Allowed, "another may start", "another must wait"))
+	line("  Why: %s", h.Reason)
 	for _, job := range h.Jobs {
-		line("  %s: %s, %.1f núcleos", job.Name, gigabytes(job.MemoryMB), job.Cores)
+		line("  %s: %s, %.1f cores", job.Name, gigabytes(job.MemoryMB), job.Cores)
 	}
 	// The ceiling is only set while everything is on.
-	if s.On.Todos {
-		line("Techo de memoria para los agentes: %s", gigabytes(s.CeilingMB))
+	if s.On.All {
+		line("Memory ceiling for the agents: %s", gigabytes(s.CeilingMB))
 	}
 	if s.CeilingProblem != "" {
-		line("  El servicio lo tiene suspendido: %s", s.CeilingProblem)
+		line("  The service has it suspended: %s", s.CeilingProblem)
 	}
 	if c := s.Service; c != nil {
-		line("Servicio aforo: %.1f MB de memoria, %.3f %% de un núcleo (%.1f s de CPU desde que arrancó)",
+		line("agent-peace service: %.1f MB of memory, %.3f %% of a core (%.1f s of CPU since it started)",
 			c.MemoryMB, c.CPUPercent, c.CPUSeconds)
 	}
 	return out.String()

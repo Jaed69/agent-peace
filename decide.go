@@ -24,12 +24,12 @@ type answer struct {
 func (a answer) text() string {
 	verdict := "no"
 	if a.Allowed {
-		verdict = "sí"
+		verdict = "yes"
 	}
 	if a.Limit == 0 {
 		return fmt.Sprintf("%s: %s", verdict, a.Reason)
 	}
-	return fmt.Sprintf("%s: %s (van %d, límite %d)", verdict, a.Reason, a.Running, a.Limit)
+	return fmt.Sprintf("%s: %s (%d running, limit %d)", verdict, a.Reason, a.Running, a.Limit)
 }
 
 // asker is what the caller says about itself.
@@ -39,17 +39,17 @@ type asker struct {
 	chat int      // the agent process asking
 }
 
-// decide answers `aforo agente` or `aforo pesado`. It fails open: a problem of
-// aforo itself never stops the work.
+// decide answers `agent-peace subagent` or `agent-peace heavy`. It fails open: a
+// problem of agent-peace itself never stops the work.
 func decide(command string, in io.Reader, who asker, warn io.Writer) (result answer) {
 	defer func() {
 		if problem := recover(); problem != nil {
-			result = answer{Allowed: true, Reason: fmt.Sprintf("aforo falló (%v); no freno nada", problem)}
+			result = answer{Allowed: true, Reason: fmt.Sprintf("agent-peace failed (%v); holding nothing", problem)}
 		}
 	}()
 	cfg := loadConfig(warn)
 	var err error
-	if command == "agente" {
+	if command == "subagent" {
 		result, err = decideAgent(newReader(), cfg, who)
 	} else {
 		var text []byte
@@ -58,8 +58,8 @@ func decide(command string, in io.Reader, who asker, warn io.Writer) (result ans
 		}
 	}
 	if err != nil {
-		fmt.Fprintf(warn, "aforo: %v\n", err)
-		return answer{Allowed: true, Reason: "aforo no pudo anotar el permiso; no freno nada"}
+		fmt.Fprintf(warn, "agent-peace: %v\n", err)
+		return answer{Allowed: true, Reason: "agent-peace could not record the approval; holding nothing"}
 	}
 	return result
 }
@@ -124,7 +124,7 @@ func decideHeavy(r *reader, cfg config, command string, who asker) (result answe
 	keep := who.keep
 	heavy := heavyCommand(command, cfg.ExtraHeavy) != notHeavy
 	if !heavy {
-		return answer{Allowed: true, Heavy: &heavy, Reason: "no es un comando pesado"}, nil
+		return answer{Allowed: true, Heavy: &heavy, Reason: "not a heavy command"}, nil
 	}
 	labels, project, history := heavyLabels(command, cfg.ExtraHeavy, 0), currentProject(), readHistory()
 	var next *estimate

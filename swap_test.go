@@ -1,6 +1,6 @@
 package main
 
-// S21: the brake on how fast disk swap is being written.
+// The brake on how fast disk swap is being written.
 
 import (
 	"fmt"
@@ -40,7 +40,7 @@ func pagesOfMB(mb int) int { return mb * swapPageMB / os.Getpagesize() }
 
 // free drops the approvals but keeps what was read from the kernel.
 func (s *sandbox) free() {
-	if err := os.Remove(filepath.Join(s.run, "aforo/approvals.json")); err != nil && !os.IsNotExist(err) {
+	if err := os.Remove(filepath.Join(s.run, "agent-peace/approvals.json")); err != nil && !os.IsNotExist(err) {
 		s.t.Fatal(err)
 	}
 }
@@ -55,7 +55,7 @@ func (s *sandbox) brakedBySwap(what, rate string) {
 		}
 		return
 	}
-	if a.Allowed || !strings.Contains(a.Reason, "swap de disco") || !strings.Contains(a.Reason, rate) {
+	if a.Allowed || !strings.Contains(a.Reason, "disk swap") || !strings.Contains(a.Reason, rate) {
 		s.t.Errorf("%s: %+v", what, a)
 	}
 }
@@ -70,7 +70,7 @@ func TestWritingToDiskSwapBrakes(t *testing.T) {
 	w.at(1011)
 	s.brakedBySwap("asked again at once", "MB/s")
 	w.subagents(2, 100*mb)
-	if a := s.agent(); a.Allowed || !strings.Contains(a.Reason, "swap de disco") {
+	if a := s.agent(); a.Allowed || !strings.Contains(a.Reason, "disk swap") {
 		t.Errorf("subagents too: %+v", a)
 	}
 	w.at(1030) // nothing more written since the last reading
@@ -119,23 +119,23 @@ func TestServiceKeepsTheLastReading(t *testing.T) {
 	st := newServiceTest(t)
 	w := newSwapping(st.sandbox)
 	st.running()
-	eventually(t, "a reading", func() bool { return st.sandbox.read(filepath.Join(st.run, "aforo/swap.json")) != "" })
+	eventually(t, "a reading", func() bool { return st.sandbox.read(filepath.Join(st.run, "agent-peace/swap.json")) != "" })
 	w.disk += pagesOfMB(300)
 	w.at(1010)
 	st.brakedBySwap("the first question already knows", "30 MB/s")
 }
 
-func TestEstadoShowsSwapWritesAndKeepsNothing(t *testing.T) {
+func TestStatusShowsSwapWritesAndKeepsNothing(t *testing.T) {
 	s := newSandbox(t)
 	w := newSwapping(s)
-	s.aforo("estado")
-	if _, err := os.Stat(filepath.Join(s.run, "aforo")); err == nil {
-		t.Error("estado must not write")
+	s.cli("status")
+	if _, err := os.Stat(filepath.Join(s.run, "agent-peace")); err == nil {
+		t.Error("status must not write")
 	}
 	s.brakedBySwap("first", "")
 	w.disk += pagesOfMB(200)
 	w.at(1010)
-	if r := s.aforo("estado"); !strings.Contains(r.out, "20 MB/s") {
+	if r := s.cli("status"); !strings.Contains(r.out, "20 MB/s") {
 		t.Errorf("%s", r.out)
 	}
 }

@@ -1,5 +1,6 @@
-// aforo decides how much work this laptop can take right now: how many coding
-// subagents, how many heavy commands, and how much memory the agents may use.
+// agent-peace decides how much work a machine can take right now: how many
+// coding subagents, how many heavy commands, and how much memory the agents may
+// use.
 package main
 
 import (
@@ -12,41 +13,46 @@ import (
 	"strings"
 )
 
-const help = `aforo: cuánto trabajo aguanta esta máquina ahora mismo.
+const help = `agent-peace: how much work this machine can take right now.
 
-  aforo [estado] [--json]   resumen de la máquina, los límites de este momento y lo que
-                            gasta cada comando pesado en marcha
-  aforo agente [--json]     ¿puede empezar otro subagente? (si dice sí, aparta el cupo)
-  aforo pesado [--json]     ¿puede empezar este comando? (la orden va por la entrada estándar)
-                            Quien espera va por orden. La extensión añade --turno (su sitio),
-                            --chat y --mantener (permisos que aún tiene).
-  aforo aprendido [--todos] [--json]  lo que ha aprendido de cada comando pesado de esta
-                            carpeta; con --todos, de todos los proyectos
-  aforo liberar ID          devuelve un permiso que ya no se usa (lo hace la extensión)
-  aforo activar [--proyecto|--todos]  enciende aforo en este chat, en esta carpeta o en todo
-  aforo apagar [--proyecto|--todos]   lo apaga donde se diga (/aforo ... hace lo mismo en un chat)
-  aforo servicio [--soltar] ajusta el techo de memoria de los agentes (lo corre systemd);
-                            --soltar devuelve los límites anteriores (sale con 1 si no puede)
-  aforo instalar [--dry-run]     instala para tu usuario, sin root y apagado
-  aforo desinstalar [--dry-run]  apaga todo y deja todo como estaba
-  aforo ayuda               esta ayuda
+  agent-peace [status] [--json]   the machine, the limits of this moment and what
+                                  each running heavy command takes
+  agent-peace on [--project|--all]    turn it on for this chat, this folder or everything
+  agent-peace off [--project|--all]   turn it off (/agent-peace does the same in a chat)
+  agent-peace learned [--all] [--json]
+                                  what it has learned about each heavy command of
+                                  this folder; with --all, of every project
+  agent-peace install [--dry-run]     install for your user, without root, turned off
+  agent-peace uninstall [--dry-run]   turn everything off and leave it all as it was
+  agent-peace help                this help
 
-Código de salida de agente y pesado: 0 si se puede, 1 si no.
-Ajustes opcionales en ~/.config/aforo/config.json.
+Used by the extension and the service:
+  agent-peace subagent [--json]   may another subagent start? (yes keeps a place)
+  agent-peace heavy [--json]      may this command start? (read from standard input)
+                                  Who waits goes in order. --turn names its place in
+                                  the queue, --chat the asking process, --keep the
+                                  approvals it still holds.
+  agent-peace release ID          give back an approval that will not be used
+  agent-peace service [--release] keep the memory ceiling of the agents (run by
+                                  systemd); --release gives back the previous limits
+                                  (exit 1 if it cannot)
+
+Exit code of subagent and heavy: 0 yes, 1 no.
+Optional settings: ~/.config/agent-peace/config.json
 `
 
 // options accepted by each command.
 var commands = map[string][]string{
-	"estado":      {"--json", "--chat"},
-	"agente":      {"--json", "--mantener", "--turno", "--chat"},
-	"pesado":      {"--json", "--mantener", "--turno", "--chat"},
-	"aprendido":   {"--json", "--todos"},
-	"activar":     {"--proyecto", "--todos", "--chat"},
-	"apagar":      {"--proyecto", "--todos", "--chat"},
-	"servicio":    {"--soltar"},
-	"instalar":    {"--dry-run"},
-	"desinstalar": {"--dry-run"},
-	"docker-json": {"poner", "quitar"}, // used by docker/instalar-docker.sh
+	"status":      {"--json", "--chat"},
+	"subagent":    {"--json", "--keep", "--turn", "--chat"},
+	"heavy":       {"--json", "--keep", "--turn", "--chat"},
+	"learned":     {"--json", "--all"},
+	"on":          {"--project", "--all", "--chat"},
+	"off":         {"--project", "--all", "--chat"},
+	"service":     {"--release"},
+	"install":     {"--dry-run"},
+	"uninstall":   {"--dry-run"},
+	"docker-json": {"add", "remove"}, // used by docker/install-docker.sh
 }
 
 type options struct {
@@ -55,20 +61,20 @@ type options struct {
 }
 
 // takesValue are the options followed by their value.
-var takesValue = []string{"--mantener", "--turno", "--chat"}
+var takesValue = []string{"--keep", "--turn", "--chat"}
 
 func run(args []string, in io.Reader, out, errOut io.Writer) int {
-	command := "estado"
+	command := "status"
 	if len(args) > 0 && args[0] != "--json" {
 		command, args = args[0], args[1:]
 	}
-	if command == "ayuda" || command == "--help" || command == "-h" {
+	if command == "help" || command == "--help" || command == "-h" {
 		fmt.Fprint(out, help)
 		return 0
 	}
-	if command == "liberar" && len(args) == 1 {
+	if command == "release" && len(args) == 1 {
 		if err := release(args[0]); err != nil {
-			fmt.Fprintf(errOut, "aforo: %v\n", err) // the approval expires by itself
+			fmt.Fprintf(errOut, "agent-peace: %v\n", err) // the approval expires by itself
 		}
 		return 0
 	}
@@ -82,10 +88,10 @@ func run(args []string, in io.Reader, out, errOut io.Writer) int {
 			opts.flags[args[i]] = true
 		case i+1 == len(args):
 			known = false
-		case args[i] == "--mantener":
+		case args[i] == "--keep":
 			i++
 			opts.asker.keep = append(opts.asker.keep, args[i])
-		case args[i] == "--turno":
+		case args[i] == "--turn":
 			i++
 			opts.asker.turn = args[i]
 		default: // --chat
@@ -96,24 +102,24 @@ func run(args []string, in io.Reader, out, errOut io.Writer) int {
 			}
 		}
 	}
-	if opts.flags["--proyecto"] && opts.flags["--todos"] {
+	if opts.flags["--project"] && opts.flags["--all"] {
 		known = false
-		args = []string{"--proyecto", "--todos"}
+		args = []string{"--project", "--all"}
 	}
 	if !known {
-		fmt.Fprintf(errOut, "aforo: no entiendo %q. Mira: aforo ayuda\n", strings.Join(append([]string{command}, args...), " "))
+		fmt.Fprintf(errOut, "agent-peace: wrong usage: %q. See: agent-peace help\n", strings.Join(append([]string{command}, args...), " "))
 		return 2
 	}
 
 	switch command {
-	case "estado":
+	case "status":
 		s := status(loadConfig(errOut), opts.asker.chat)
 		if opts.flags["--json"] {
 			printJSON(out, s)
 		} else {
 			fmt.Fprint(out, s.text())
 		}
-	case "agente", "pesado":
+	case "subagent", "heavy":
 		a := decide(command, in, opts.asker, errOut)
 		if opts.flags["--json"] {
 			printJSON(out, a)
@@ -123,34 +129,35 @@ func run(args []string, in io.Reader, out, errOut io.Writer) int {
 		if !a.Allowed {
 			return 1
 		}
-	case "aprendido":
-		list := learned(currentProject(), opts.flags["--todos"])
-		// The user asked for commands to be about where they run (S32); the rest is announced.
+	case "learned":
+		list := learned(currentProject(), opts.flags["--all"])
+		// A command is about where it runs unless a wider scope is named; the rest is
+		// announced.
 		if others := len(learned("", true)) - len(list); others > 0 {
-			fmt.Fprintf(errOut, "aforo: solo esta carpeta; hay %d comando(s) aprendido(s) en otras: aforo aprendido --todos\n", others)
+			fmt.Fprintf(errOut, "agent-peace: only this folder; %d learned command(s) in others: agent-peace learned --all\n", others)
 		}
 		if opts.flags["--json"] {
 			printJSON(out, list)
 		} else {
 			printLearned(out, list)
 		}
-	case "activar", "apagar":
-		return toggle(command == "activar", opts, out, errOut)
-	case "servicio":
-		if opts.flags["--soltar"] {
-			if err := releaseCeiling(); err != nil {
-				fmt.Fprintf(errOut, "aforo: %v\n", err)
+	case "on", "off":
+		return toggle(command == "on", opts, out, errOut)
+	case "service":
+		if opts.flags["--release"] {
+			if err := releaseCeiling(limitsPath()); err != nil {
+				fmt.Fprintf(errOut, "agent-peace: %v\n", err)
 				return 1
 			}
 		} else {
 			serve(errOut)
 		}
-	case "instalar":
+	case "install":
 		return install(opts.flags["--dry-run"], out, errOut)
-	case "desinstalar":
+	case "uninstall":
 		return uninstall(opts.flags["--dry-run"], out, errOut)
 	case "docker-json":
-		return dockerJSON(opts.flags["quitar"], in, out, errOut)
+		return dockerJSON(opts.flags["remove"], in, out, errOut)
 	}
 	return 0
 }

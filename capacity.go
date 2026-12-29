@@ -19,7 +19,7 @@ const (
 	headroomMB   = 400
 	firstAgentMB = 1200
 
-	// Heavy commands (S30).
+	// Heavy commands: turns follow what the running ones really take.
 	coresPerHeavyJob = 4
 	maxHeavyJobs     = 4
 	settledSeconds   = 10       // until then nobody knows what a job takes
@@ -111,15 +111,15 @@ func brakes(s snapshot) []string {
 			found = append(found, fmt.Sprintf(format, values...))
 		}
 	}
-	add(s.memoryPSI > memoryBrake, "presión de memoria alta (%.0f %%)", s.memoryPSI)
-	add(s.ioPSI > ioBrake, "disco saturado (%.0f %%)", s.ioPSI)
-	add(s.cpuPSI > cpuBrake, "CPU saturada (%.0f %%)", s.cpuPSI)
-	add(s.diskSwapMBs > swapBrakeMBs, "escribiendo en el swap de disco a %.0f MB/s", s.diskSwapMBs)
+	add(s.memoryPSI > memoryBrake, "high memory pressure (%.0f %%)", s.memoryPSI)
+	add(s.ioPSI > ioBrake, "disk saturated (%.0f %%)", s.ioPSI)
+	add(s.cpuPSI > cpuBrake, "CPU saturated (%.0f %%)", s.cpuPSI)
+	add(s.diskSwapMBs > swapBrakeMBs, "writing to disk swap at %.0f MB/s", s.diskSwapMBs)
 	if s.temperature != nil {
-		add(*s.temperature >= temperatureBrake, "temperatura de la CPU alta (%d °C)", *s.temperature)
+		add(*s.temperature >= temperatureBrake, "CPU is hot (%d °C)", *s.temperature)
 	}
 	if s.battery != nil {
-		add(s.battery.Discharging && s.battery.Percent < batteryBrake, "batería baja (%d %%)", s.battery.Percent)
+		add(s.battery.Discharging && s.battery.Percent < batteryBrake, "low battery (%d %%)", s.battery.Percent)
 	}
 	return found
 }
@@ -128,25 +128,25 @@ func brakes(s snapshot) []string {
 // the running ones and the approvals not yet started.
 func agentVerdict(s snapshot, cfg config, used, limit, costMB int) (bool, string) {
 	if s.totalMB == 0 {
-		return true, "no puedo leer la memoria; no freno nada"
+		return true, "cannot read memory; holding nothing"
 	}
 	if used == 0 {
 		// Work must never deadlock: the first one only needs some free memory.
 		if s.availableMB*100 < s.totalMB*neverBelowFree {
-			return false, fmt.Sprintf("casi no queda memoria libre (menos del %d %%)", neverBelowFree)
+			return false, fmt.Sprintf("almost no free memory (under %d %%)", neverBelowFree)
 		}
-		return true, "no hay ninguno corriendo"
+		return true, "none is running"
 	}
 	if found := brakes(s); len(found) > 0 {
 		return false, join(found)
 	}
 	if used < limit {
-		return true, "hay cupo"
+		return true, "there is room"
 	}
 	if limit >= agentCap(s, cfg) {
-		return false, fmt.Sprintf("es el máximo para esta máquina (%d)", limit)
+		return false, fmt.Sprintf("that is the most for this machine (%d)", limit)
 	}
-	return false, fmt.Sprintf("no alcanza la memoria: %s libres efectivos, %s reservados y unos %s por subagente",
+	return false, fmt.Sprintf("not enough memory: %s effective free, %s reserved, about %s per subagent",
 		gigabytes(s.effectiveMB), gigabytes(s.reserveMB), gigabytes(costMB))
 }
 
@@ -178,19 +178,19 @@ func heavyVerdict(s snapshot, cfg config, load heavyLoad) (allowed bool, reason 
 	}
 	switch {
 	case used == 0: // whoever waits: an idle machine never turns work away
-		return true, "hay turno", false
+		return true, "there is a turn", false
 	case load.ahead > 0:
-		return no("hay %d pedido(s) pesado(s) antes en la cola", load.ahead)
+		return no("%d heavy command(s) ahead in the queue", load.ahead)
 	case cfg.HeavySlots > 0 && used < limit:
-		return true, "hay turno", false
+		return true, "there is a turn", false
 	case cfg.HeavySlots > 0:
-		return no("no hay turno libre: %d comando(s) pesado(s) en marcha y cupo para %d", used, limit)
+		return no("no free turn: %d heavy command(s) running or about to start, room for %d", used, limit)
 	case load.waiting > 0:
-		return no("hay %d comando(s) pesado(s) con permiso que aún no empieza(n)", load.waiting)
+		return no("%d approved heavy command(s) not started yet", load.waiting)
 	case load.youngest < settledSeconds:
-		return no("un trabajo pesado lleva %d s y hasta los %d s no se sabe lo que gasta", int(load.youngest), settledSeconds)
+		return no("a heavy job is %d s old; what it takes is unknown until %d s", int(load.youngest), settledSeconds)
 	case load.running >= limit:
-		return no("ya hay %d en marcha, el máximo para %d núcleos", load.running, s.cores)
+		return no("%d already running, the most for %d cores", load.running, s.cores)
 	}
 	if found := brakes(s); len(found) > 0 {
 		return no("%s", join(found))
@@ -206,10 +206,10 @@ func heavyVerdict(s snapshot, cfg config, load heavyLoad) (allowed bool, reason 
 		need = n.memoryMB
 	}
 	if free < need {
-		return no("memoria: quedan %s libres sobre la reserva y otro trabajo puede pedir %s", gigabytes(max(free, 0)), gigabytes(need))
+		return no("memory: %s free above the reserve, another job may take %s", gigabytes(max(free, 0)), gigabytes(need))
 	}
 	if load.use == nil {
-		return false, "falta medir lo que gastan los trabajos en marcha", true
+		return false, "the running jobs have to be measured first", true
 	}
 	more := max(cores, minJobCores)
 	if n := load.next; n != nil && n.thin {
@@ -218,9 +218,9 @@ func heavyVerdict(s snapshot, cfg config, load heavyLoad) (allowed bool, reason 
 		more = n.cores
 	}
 	if cores+more > float64(s.cores) {
-		return no("CPU: lo que está en marcha usa %.1f núcleos y otro puede pedir %.1f, pero hay %d", cores, more, s.cores)
+		return no("CPU: the running jobs use %.1f cores, another may take %.1f, there are %d", cores, more, s.cores)
 	}
-	return true, "hay turno: queda memoria y CPU para otro", false
+	return true, "there is a turn: memory and CPU are left for another", false
 }
 
 // ceilingMB is the MemoryHigh of the agents: the RAM minus the reserve and what
@@ -229,7 +229,7 @@ func ceilingMB(r *reader, cfg config) int {
 	totalKB, _ := r.memory()
 	total := int(totalKB / 1024)
 	ceiling := total - reserveMB(total, cfg) - int(r.swap().zramMemoryBytes/mib)
-	for _, slice := range []string{"system.slice", "aforo.slice/aforo-docker.slice"} {
+	for _, slice := range []string{"system.slice", "agent_peace_docker.slice"} {
 		stat := r.keyed("sys/fs/cgroup/" + slice + "/memory.stat")
 		ceiling -= int((stat["anon"] + stat["shmem"]) / mib)
 	}

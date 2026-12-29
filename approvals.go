@@ -136,7 +136,7 @@ func (b *book) drop(id string, isRunning func(processID) bool) {
 	}
 }
 
-// release is `aforo liberar`: the call that was approved has ended.
+// release is `agent-peace release`: the call that was approved has ended.
 func release(id string) error {
 	return withLedger(func(l *ledger) {
 		l.ended(id, newReader().now())
@@ -175,14 +175,16 @@ func (b *book) grant(now float64, chat int) string {
 	return id
 }
 
-// stateDir is $XDG_RUNTIME_DIR/aforo, or, without that folder, a private one in
+// stateDir is $XDG_RUNTIME_DIR/agent-peace, or, without that folder, a private one in
 // the temp directory.
-func stateDir() string {
+func stateDir() string { return stateDirOf(current.name) }
+
+func stateDirOf(name string) string {
 	runtimeDir := os.Getenv("XDG_RUNTIME_DIR")
 	if info, err := os.Stat(runtimeDir); err == nil && info.IsDir() {
-		return filepath.Join(runtimeDir, "aforo")
+		return filepath.Join(runtimeDir, name)
 	}
-	return filepath.Join(os.TempDir(), fmt.Sprintf("aforo-%d", os.Getuid()))
+	return filepath.Join(os.TempDir(), fmt.Sprintf("%s-%d", name, os.Getuid()))
 }
 
 func privateDir(dir string) error {
@@ -195,7 +197,7 @@ func privateDir(dir string) error {
 	}
 	owner, ok := info.Sys().(*syscall.Stat_t)
 	if !info.IsDir() || !ok || int(owner.Uid) != os.Getuid() {
-		return fmt.Errorf("%s no es una carpeta tuya", dir)
+		return fmt.Errorf("%s is not a folder of yours", dir)
 	}
 	return os.Chmod(dir, 0o700)
 }
@@ -228,7 +230,7 @@ func withLedger(change func(*ledger)) error {
 			break
 		}
 		if !errors.Is(err, syscall.EWOULDBLOCK) || time.Now().After(deadline) {
-			return fmt.Errorf("no pude tomar el candado de los permisos: %w", err)
+			return fmt.Errorf("could not lock the approvals: %w", err)
 		}
 	}
 	l := readLedger()

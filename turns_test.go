@@ -1,6 +1,6 @@
 package main
 
-// S30: heavy turns follow the real cost, and the leftovers of L14.
+// Heavy turns follow the real cost.
 
 import (
 	"bytes"
@@ -72,7 +72,7 @@ func (s *sandbox) jobs() []jobStatus {
 	var st struct {
 		Heavy struct{ Jobs []jobStatus }
 	}
-	s.parse(s.aforo("estado", "--json"), &st)
+	s.parse(s.cli("status", "--json"), &st)
 	return st.Heavy.Jobs
 }
 
@@ -99,7 +99,7 @@ func (s *sandbox) admitted(what string) {
 	s.forget()
 }
 
-// --- the conditions of S30 ---
+// --- the conditions for one more turn ---
 
 func TestNothingHeavyAlwaysAllows(t *testing.T) {
 	s := newSandbox(t)
@@ -117,7 +117,7 @@ func TestNoApprovalMayBeWaiting(t *testing.T) { // (a)
 	if a := s.heavy("cargo build"); !a.Allowed {
 		t.Fatalf("%+v", a)
 	}
-	s.refused("one approved and not started", "1 ", "aún no empieza")
+	s.refused("one approved and not started", "1 ", "not started yet")
 }
 
 func TestEveryJobMustBeTenSecondsOld(t *testing.T) { // (a)
@@ -139,7 +139,7 @@ func TestJobsAreCappedByCores(t *testing.T) { // (b)
 		}
 		s.admitted(fmt.Sprintf("%d cores, %d running", c.cores, c.cap-1))
 		m.job(10+c.cap-1, 100)
-		s.refused(fmt.Sprintf("%d cores, %d running", c.cores, c.cap), fmt.Sprintf("%d en marcha", c.cap), "máximo")
+		s.refused(fmt.Sprintf("%d cores, %d running", c.cores, c.cap), fmt.Sprintf("%d already running", c.cap), "the most")
 	}
 }
 
@@ -171,7 +171,7 @@ func TestCPUForANewJob(t *testing.T) { // (d)
 		if c.allowed {
 			s.admitted(fmt.Sprintf("%v of 16 cores", c.cores))
 		} else {
-			s.refused("12 of 16 cores", "núcleos", "16")
+			s.refused("12 of 16 cores", "cores", "16")
 		}
 	}
 	// Containers included.
@@ -181,7 +181,7 @@ func TestCPUForANewJob(t *testing.T) { // (d)
 	s.busy(12, func(seconds float64) {
 		m.write("sys/fs/cgroup/"+fmt.Sprintf(scope, "abc")+"/cpu.stat", fmt.Sprintf("usage_usec %d\n", int(seconds*1e6)))
 	})
-	s.refused("12 cores in a container", "núcleos")
+	s.refused("12 cores in a container", "cores")
 }
 
 func TestBrakesHoldASecondJob(t *testing.T) { // (e)
@@ -194,7 +194,7 @@ func TestBrakesHoldASecondJob(t *testing.T) { // (e)
 	calm()
 	s.admitted("calm")
 	calm().pressure("memory", 20)
-	s.refused("memory pressure", "presión de memoria alta (20 %)")
+	s.refused("memory pressure", "high memory pressure (20 %)")
 	calm().sensor(0, "coretemp", 95000)
 	s.refused("temperature", "95 °C")
 	calm().battery(9, "Discharging")
@@ -221,7 +221,7 @@ func TestManyRequestsWhileAJobRunsGetOne(t *testing.T) {
 		var commands []*exec.Cmd
 		outputs := make([]bytes.Buffer, 8)
 		for i := range outputs {
-			cmd := s.command("cargo build", "pesado", "--json")
+			cmd := s.command("cargo build", "heavy", "--json")
 			cmd.Stdout = &outputs[i]
 			if err := cmd.Start(); err != nil {
 				t.Fatal(err)
@@ -304,7 +304,7 @@ func TestCPUIsSampledOnlyWhenItDecides(t *testing.T) {
 
 // --- what is measured ---
 
-func TestEstadoShowsEachJob(t *testing.T) {
+func TestStatusShowsEachJob(t *testing.T) {
 	s := newSandbox(t)
 	m := s.idle(32*gb, 16)
 	m.burn(proc{pid: 10, argv: []string{"pytest", "-n", "4", "--token=hunter2"}, start: 985, pssKB: 300 * mb}, 3)
@@ -313,8 +313,8 @@ func TestEstadoShowsEachJob(t *testing.T) {
 	if len(jobs) != 1 || jobs[0].Name != "pytest" || jobs[0].MemoryMB != 1000 || jobs[0].Cores < 1.5 || jobs[0].Cores > 4.5 {
 		t.Fatalf("%+v", jobs)
 	}
-	out := s.aforo("estado").out
-	if !strings.Contains(out, "pytest: 1.0 GB, ") || !strings.Contains(out, "núcleos") || strings.Contains(out, "hunter2") {
+	out := s.cli("status").out
+	if !strings.Contains(out, "pytest: 1.0 GB, ") || !strings.Contains(out, "cores") || strings.Contains(out, "hunter2") {
 		t.Errorf("%s", out)
 	}
 }
@@ -339,7 +339,7 @@ func TestContainerJobIsItsCgroup(t *testing.T) {
 	s := newSandbox(t)
 	m := s.idle(32*gb, 16)
 	m.container(20, 21, 985, "abc", 3000, "pytest", "-n", "4")
-	if jobs := s.jobs(); len(jobs) != 1 || jobs[0].Name != "pytest (contenedor)" || jobs[0].MemoryMB != 3000 {
+	if jobs := s.jobs(); len(jobs) != 1 || jobs[0].Name != "pytest (container)" || jobs[0].MemoryMB != 3000 {
 		t.Errorf("%+v", jobs)
 	}
 }
@@ -361,32 +361,32 @@ func TestBuildStepBelongsToItsBuild(t *testing.T) {
 // --- refusal text ---
 
 func TestHeavyRefusalNamesNoFixedLimit(t *testing.T) {
-	e := newExtensionTest(t, `{"allowed":false,"running":1,"limit":4,"reason":"un trabajo lleva 4 s"}`)
-	e.env["AFORO_WAIT_MS"] = "0"
+	e := newExtensionTest(t, `{"allowed":false,"running":1,"limit":4,"reason":"a job is 4 s old"}`)
+	e.env["AGENT_PEACE_WAIT_MS"] = "0"
 	got := e.play(bash("cargo build"))
 	if got[0].Result == nil {
 		t.Fatalf("%+v", got)
 	}
 	reason := got[0].Result.Reason
-	if strings.Contains(reason, "límite") || strings.Contains(reason, "limit 4") || !strings.Contains(reason, "un trabajo lleva 4 s") {
+	if strings.Contains(reason, "fixed limit") || strings.Contains(reason, "limit 4") || !strings.Contains(reason, "a job is 4 s old") {
 		t.Errorf("%s", reason)
 	}
 }
 
-// --- leftovers of L14 ---
+// --- a damaged record, and a slow systemctl ---
 
 func TestDamagedCeilingRecordIsReported(t *testing.T) {
 	for _, damage := range []string{"{broken", "", "null", "{}"} {
 		st := newServiceTest(t)
 		st.unit(agentUnit)
-		record := filepath.Join(st.run, "aforo/ceiling.json")
+		record := filepath.Join(st.run, "agent-peace/ceiling.json")
 		st.writeFile(record, damage, 0o600)
 
-		r := st.aforo("servicio", "--soltar")
+		r := st.cli("service", "--release")
 		if r.code != 1 || !strings.Contains(r.errOut, "ceiling.json") || len(st.calls()) != 0 {
-			t.Errorf("--soltar with %q: %+v %q", damage, r, st.calls())
+			t.Errorf("--release with %q: %+v %q", damage, r, st.calls())
 		}
-		cmd := st.command("", "servicio")
+		cmd := st.command("", "service")
 		var errOut bytes.Buffer
 		cmd.Stderr = &errOut
 		if err := cmd.Start(); err != nil {
@@ -405,16 +405,16 @@ func TestDamagedCeilingRecordIsReported(t *testing.T) {
 
 func TestSlowStopAndRestartAreWaitedFor(t *testing.T) {
 	t.Parallel()
-	for _, command := range []string{"activar", "desinstalar"} {
+	for _, command := range []string{"on", "uninstall"} {
 		t.Run(command, func(t *testing.T) {
 			t.Parallel()
 			it := newInstallTest(t)
 			args := []string{command}
-			if command == "desinstalar" {
+			if command == "uninstall" {
 				it.everything()
 			} else {
-				it.ok("instalar")
-				args = append(args, "--todos")
+				it.ok("install")
+				args = append(args, "--all")
 			}
 			it.script("systemctl", `case "$*" in *restart*|*"disable --now"*) exec sleep 11 ;; esac`+"\n")
 			it.ok(args...)

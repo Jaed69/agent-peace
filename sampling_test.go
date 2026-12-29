@@ -1,6 +1,6 @@
 package main
 
-// The corrections of L17 to what is learned.
+// When watched jobs are measured, and when their lines are written.
 
 import (
 	"bytes"
@@ -14,11 +14,11 @@ import (
 // A job is sampled soon after its approval, not at the next slow tick.
 func TestANewJobIsSampledSoon(t *testing.T) {
 	st := newServiceTest(t)
-	st.env["AFORO_INTERVALO"] = "1h"
+	st.env["AGENT_PEACE_INTERVAL"] = "1h"
 	dir := st.project("p")
 	st.running()
 	eventually(t, "up", func() bool {
-		_, err := os.Stat(filepath.Join(st.run, "aforo/wake"))
+		_, err := os.Stat(filepath.Join(st.run, "agent-peace/wake"))
 		return err == nil
 	})
 	st.heavyIn(dir, "cargo build")
@@ -26,7 +26,7 @@ func TestANewJobIsSampledSoon(t *testing.T) {
 	st.m.uptime(1003)
 	eventually(t, "sampled", st.sampled(900))
 	eventually(t, "and again", func() bool {
-		l := st.sandbox.read(filepath.Join(st.run, "aforo/approvals.json"))
+		l := st.sandbox.read(filepath.Join(st.run, "agent-peace/approvals.json"))
 		return strings.Contains(l, `"samples":2`)
 	})
 	st.m.end(50)
@@ -51,7 +51,7 @@ func TestFewSamplesNeverLowerTheUnknownRule(t *testing.T) {
 	if a := s.heavyIn(dir, "npm test"); a.Allowed || !strings.Contains(a.Reason, "2.0 GB") {
 		t.Errorf("as unknown: %+v", a)
 	}
-	if r := s.runFrom(dir, "aprendido"); !strings.Contains(r.out, "pocas muestras") || !strings.Contains(r.out, "2.0 GB") {
+	if r := s.runFrom(dir, "learned"); !strings.Contains(r.out, "few samples") || !strings.Contains(r.out, "2.0 GB") {
 		t.Errorf("%s", r.out)
 	}
 	// What it did see still counts if it is more.
@@ -93,7 +93,7 @@ func TestAYoungJobSeenTooLittleIsUnknown(t *testing.T) {
 // inside runs a service's learning in this process, on the sandbox.
 func inside(st *serviceTest) *ceiling {
 	for key, value := range st.env {
-		if key != "PATH" && key != "AFORO_AS_CLI" {
+		if key != "PATH" && key != "AGENT_PEACE_AS_CLI" {
 			st.t.Setenv(key, value)
 		}
 	}
@@ -152,7 +152,7 @@ func TestALineIsNotClosedBetweenItsSteps(t *testing.T) {
 	st.m.process(proc{pid: 60, argv: []string{"cargo", "test"}, start: 1012, pssKB: 2500 * mb})
 	eventually(t, "the tests", st.sampled(2500))
 	st.m.end(60)
-	st.aforo("liberar", a.Approval)
+	st.cli("release", a.Approval)
 	eventually(t, "written", func() bool { return len(st.history()) == 1 })
 	if r := st.history()[0]; r.MemoryMB != 2500 {
 		t.Errorf("%+v", r)
@@ -168,7 +168,7 @@ func TestDurationLastsAsLongAsTheJobWasSeen(t *testing.T) {
 	st.m.uptime(1010)
 	st.running()
 	eventually(t, "sampled", st.sampled(700))
-	st.aforo("liberar", a.Approval)
+	st.cli("release", a.Approval)
 	st.m.uptime(1051)
 	st.m.process(cargo(50, 1001, 900))
 	eventually(t, "seen later", st.sampled(900))
@@ -193,7 +193,7 @@ func TestAnUnreadableHistoryIsNotErased(t *testing.T) {
 	st.heavyIn(dir, "cargo build")
 	st.m.process(cargo(50, 1001, 900))
 	st.m.uptime(1010)
-	cmd := st.command("", "servicio")
+	cmd := st.command("", "service")
 	var said bytes.Buffer
 	cmd.Stderr = &said
 	if err := cmd.Start(); err != nil {
@@ -203,7 +203,7 @@ func TestAnUnreadableHistoryIsNotErased(t *testing.T) {
 	eventually(t, "sampled", st.sampled(900))
 	st.m.end(50)
 	eventually(t, "closed", func() bool {
-		return !strings.Contains(st.sandbox.read(filepath.Join(st.run, "aforo/approvals.json")), `"watch"`)
+		return !strings.Contains(st.sandbox.read(filepath.Join(st.run, "agent-peace/approvals.json")), `"watch"`)
 	})
 	stop(t, cmd)
 	if err := os.Chmod(st.historyPath(), 0o600); err != nil {
@@ -212,7 +212,7 @@ func TestAnUnreadableHistoryIsNotErased(t *testing.T) {
 	if after := st.sandbox.read(st.historyPath()); after != before {
 		t.Errorf("replaced: %s", after)
 	}
-	if !strings.Contains(said.String(), "no pude anotar") {
+	if !strings.Contains(said.String(), "could not record") {
 		t.Errorf("silent: %s", said.String())
 	}
 }
@@ -257,7 +257,7 @@ func TestAnOldThinOutlierAgesOut(t *testing.T) {
 	var list []struct {
 		EstimateMB int `json:"estimate_mb"`
 	}
-	s.parse(s.runFrom(dir, "aprendido", "--json"), &list)
+	s.parse(s.runFrom(dir, "learned", "--json"), &list)
 	if len(list) != 1 || list[0].EstimateMB != 2048 { // the least for a thin one
 		t.Errorf("%+v", list)
 	}

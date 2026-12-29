@@ -7,7 +7,7 @@ import { pathToFileURL } from "node:url";
 // With this set, the pauses between retries pass at once: the clock only moves
 // by their length, so what the extension sees is exact.
 let waited = 0;
-if (process.env.AFORO_HARNESS_SKIP_PAUSES) {
+if (process.env.AGENT_PEACE_HARNESS_SKIP_PAUSES) {
 	const real = globalThis.setTimeout;
 	let now = Date.now();
 	Date.now = () => now;
@@ -20,17 +20,17 @@ if (process.env.AFORO_HARNESS_SKIP_PAUSES) {
 }
 
 // With this set, this process is in the fake /proc as a chat: a pi started at that time.
-if (process.env.AFORO_HARNESS_PI) {
-	const dir = join(process.env.AFORO_ROOT, "proc", String(process.pid));
+if (process.env.AGENT_PEACE_HARNESS_PI) {
+	const dir = join(process.env.AGENT_PEACE_ROOT, "proc", String(process.pid));
 	mkdirSync(dir, { recursive: true });
-	const parent = process.env.AFORO_HARNESS_PARENT || 1;
-	writeFileSync(join(dir, "stat"), `${process.pid} (pi) S ${parent}${" 0".repeat(17)} ${process.env.AFORO_HARNESS_PI} 0 0 0 0 0\n`);
+	const parent = process.env.AGENT_PEACE_HARNESS_PARENT || 1;
+	writeFileSync(join(dir, "stat"), `${process.pid} (pi) S ${parent}${" 0".repeat(17)} ${process.env.AGENT_PEACE_HARNESS_PI} 0 0 0 0 0\n`);
 }
-// Switches aforo on for the chat made of this process and that start time.
-if (process.env.AFORO_HARNESS_CHAT) {
-	const dir = join(process.env.HOME, ".local/state/aforo");
+// Switches agent-peace on for the chat made of this process and that start time.
+if (process.env.AGENT_PEACE_HARNESS_CHAT) {
+	const dir = join(process.env.HOME, ".local/state/agent-peace");
 	mkdirSync(dir, { recursive: true });
-	writeFileSync(join(dir, "on.json"), JSON.stringify({ chats: [`${process.pid}:${process.env.AFORO_HARNESS_CHAT}:`] }));
+	writeFileSync(join(dir, "on.json"), JSON.stringify({ chats: [`${process.pid}:${process.env.AGENT_PEACE_HARNESS_CHAT}:`] }));
 }
 
 // Every file the extension reads is counted.
@@ -62,7 +62,7 @@ const notices = [];
 const ui = { notify: (message) => notices.push(message) };
 for (const step of steps) {
 	if (step.command !== undefined) {
-		await commands.aforo.handler(step.command, { hasUI: true, ui, cwd: step.cwd });
+		await commands["agent-peace"].handler(step.command, { hasUI: true, ui, cwd: step.cwd });
 		continue;
 	}
 	if (step.end) {
