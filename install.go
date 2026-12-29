@@ -415,7 +415,7 @@ func activateEverything(cfg config, out, errOut io.Writer) int {
 		fmt.Fprintf(errOut, "agent-peace: nothing was changed.\n%v\n", err)
 		return 1
 	}
-	// On as soon as anything may change, so that `apagar --all` undoes it all.
+	// On as soon as anything may change, so that `off --all` undoes it all.
 	flag := []step{{"turn agent-peace on for everything", func() error { return changeSwitches(func(on *switches) { on.All = true }) }}}
 	code := runSteps(append([][]step{keep, flag}, change...), false, "agent-peace on --all (or agent-peace off --all)", out, errOut)
 	if code == 0 {
