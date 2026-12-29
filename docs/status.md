@@ -28,10 +28,12 @@ With version 0.1.0 itself, installed from GitHub on the same laptop:
 With version 0.2.0, installed the same way: off, nothing was counted; on for a project, one heavy command was
 counted and `report` showed it. Waits, refusals and failures in the report are checked only in tests.
 
+`on --all` with 0.2.0: it set the memory ceiling, the CPU weight and `max_concurrency`, never `MemoryMax`; a new chat's
+25-second `npm test` was measured and learned. The service stayed under 10.5 MB. Not checked yet: `off --all` with 0.2.0,
+and days of use.
+
 ## Checked only in tests
 
-- learning what commands take;
-- `on --all` in its present form;
 - the disk-swap brake;
 - the Docker script.
 
