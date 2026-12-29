@@ -494,8 +494,10 @@ func uninstall(dryRun bool, out, errOut io.Writer) int {
 			return err
 		}})
 	}
+	// The switch and the extension go right after the settings, before the service
+	// steps: if one of those fails, no new chat asks a tool that is half removed.
 	// The program and its record stay while anything else is left to undo.
-	groups = append(groups, off, files, last)
+	groups = append(slices.Insert(groups, 1, off, files), last)
 	if len(slices.Concat(groups...)) == 0 {
 		fmt.Fprintln(out, "No había nada de aforo que quitar.")
 	}

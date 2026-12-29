@@ -508,3 +508,23 @@ func TestOldWatchedCommandsAreDropped(t *testing.T) {
 		t.Errorf("%s", l)
 	}
 }
+
+// A deleted folder cannot be entered to turn it off.
+func TestADeletedProjectIsForgotten(t *testing.T) {
+	it := installed(t)
+	it.outside()
+	gone, here := it.project("gone"), it.project("here")
+	it.runFrom(gone, "activar", "--proyecto")
+	if err := os.Remove(gone); err != nil {
+		t.Fatal(err)
+	}
+	if r := it.aforo("estado"); strings.Contains(r.out, gone) {
+		t.Errorf("listed: %s", r.out)
+	}
+	if r := it.runFrom(here, "apagar", "--proyecto"); r.code != 0 {
+		t.Fatalf("%+v", r)
+	}
+	if on := it.switched(); len(on.Projects) != 0 {
+		t.Errorf("remembered: %+v", on)
+	}
+}

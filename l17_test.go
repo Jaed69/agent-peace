@@ -225,11 +225,13 @@ func TestEarlySamplesHaveACPUBudget(t *testing.T) {
 	st.m.uptime(1003) // 2 s old: an early sample
 	c := inside(st)
 	c.paid = time.Now().Add(time.Minute) // spent for now
+	c.sampled = time.Now().Add(-3 * time.Second)
 	c.learn()
 	if l := readLedger(); l.Watch[0].Samples != 0 {
 		t.Errorf("over budget: %+v", l.Watch)
 	}
-	st.m.uptime(1100) // the slow tick is never held back
+	st.m.uptime(1100)
+	c.sampled = time.Now().Add(-c.every) // the slow tick is never held back
 	c.learn()
 	if l := readLedger(); l.Watch[0].Samples != 1 {
 		t.Errorf("slow tick: %+v", l.Watch)
@@ -240,4 +242,99 @@ func TestEarlySamplesHaveACPUBudget(t *testing.T) {
 	if l := readLedger(); l.Watch[0].Samples != 2 || !c.paid.After(time.Now().Add(-time.Minute)) {
 		t.Errorf("paid for: %+v, %v", l.Watch, c.paid)
 	}
+}
+
+// Runs sampled too little never push the good ones out, so they need their own
+// horizon: an old outlier among them must age out.
+func TestAnOldThinOutlierAgesOut(t *testing.T) {
+	s := newSandbox(t)
+	dir := s.project("p")
+	runs := []learnedRun{thin(dir, "npm test", 10000, 1)}
+	for range 5 {
+		runs = append(runs, thin(dir, "npm test", 100, 1))
+	}
+	s.seed(runs...)
+	var list []struct {
+		EstimateMB int `json:"estimate_mb"`
+	}
+	s.parse(s.runFrom(dir, "aprendido", "--json"), &list)
+	if len(list) != 1 || list[0].EstimateMB != 2048 { // the least for a thin one
+		t.Errorf("%+v", list)
+	}
+}
+
+// The budget only limits the early samples: the slow one always passes.
+func TestTheSlowSampleIsNeverHeldBack(t *testing.T) {
+	st := newServiceTest(t)
+	st.heavyIn(st.project("p"), "cargo build")
+	st.m.process(cargo(50, 1001, 900))
+	st.m.uptime(1003) // a young job: its next sample would be an early one
+	c := inside(st)
+	c.paid = time.Now().Add(time.Minute)
+	c.sampled = time.Now().Add(-c.every)
+	c.learn()
+	if l := readLedger(); l.Watch[0].Samples != 1 {
+		t.Errorf("held back: %+v", l.Watch)
+	}
+}
+
+// A background call is never released, so a line whose next step does not come
+// has to end by itself.
+func TestALineNobodyReleasesClosesAfterAGrace(t *testing.T) {
+	st := newServiceTest(t)
+	st.heavyIn(st.project("p"), "cargo build || cargo test")
+	st.m.process(cargo(50, 1001, 700))
+	st.m.uptime(1010)
+	st.running()
+	eventually(t, "sampled", st.sampled(700))
+	st.m.end(50)
+	st.m.uptime(1075)
+	eventually(t, "closed", func() bool { return len(st.history()) == 1 })
+	if r := st.history()[0]; r.MemoryMB != 700 || r.Seconds != 9 {
+		t.Errorf("%+v", r)
+	}
+}
+
+// Light steps may take long: while the shell of the line runs, it is not over.
+func TestALineStaysOpenWhileItsShellRuns(t *testing.T) {
+	st := newServiceTest(t)
+	st.heavyIn(st.project("p"), "cargo build && sleep 90 && cargo test")
+	st.m.process(proc{pid: 40, comm: "bash"})
+	st.m.process(proc{pid: 50, ppid: 40, argv: []string{"cargo", "build"}, start: 1001, pssKB: 700 * mb})
+	st.m.uptime(1010)
+	st.running()
+	eventually(t, "the build", st.sampled(700))
+	st.m.end(50)
+	st.m.uptime(1100)
+	time.Sleep(300 * time.Millisecond)
+	if runs := st.history(); len(runs) != 0 {
+		t.Fatalf("closed early: %+v", runs)
+	}
+	st.m.process(proc{pid: 60, ppid: 40, argv: []string{"cargo", "test"}, start: 1101, pssKB: 2500 * mb})
+	eventually(t, "the tests", st.sampled(2500))
+	st.m.end(60)
+	st.m.end(40)
+	st.m.uptime(1200)
+	eventually(t, "written", func() bool { return len(st.history()) == 1 })
+	if r := st.history()[0]; r.MemoryMB != 2500 {
+		t.Errorf("%+v", r)
+	}
+}
+
+// Where the service runs it empties the watch list itself: a new approval must
+// not throw away a run it has seen and not yet written.
+func TestASeenRunIsNotExpiredByANewApproval(t *testing.T) {
+	st := newServiceTest(t)
+	dir := st.project("p")
+	st.heavyIn(dir, "cargo build")
+	st.m.process(cargo(50, 1001, 900))
+	st.m.uptime(1010)
+	cmd := st.start()
+	eventually(t, "sampled", st.sampled(900))
+	stop(t, cmd) // as between two of its ticks
+	st.m.end(50)
+	st.m.uptime(1000 + 3600)
+	st.heavyIn(dir, "npm test")
+	st.running()
+	eventually(t, "written", func() bool { return len(st.history()) == 1 })
 }

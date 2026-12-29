@@ -240,3 +240,25 @@ func TestExtensionWithTheRealAforo(t *testing.T) {
 		t.Errorf("%s", got[1].Result.Reason)
 	}
 }
+
+// The key the program writes is the one the extension looks for, boot id included.
+func TestTheChatKeyMatchesBetweenProgramAndExtension(t *testing.T) {
+	e := offTest(t)
+	self, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	e.env["AFORO_BIN"] = self
+	e.writeFile(filepath.Join(e.home, ".local/state/aforo/install.json"), `{"agent_homes":["x"],"settings":{}}`, 0o600)
+	m := e.idle(32*gb, 16)
+	m.write("proc/sys/kernel/random/boot_id", "1111-aaaa\n")
+	m.memory(100 * mb) // nothing fits, so a call that is held is refused
+	e.env["AFORO_WAIT_MS"] = "0"
+	got := e.play(act{"command": "activar", "cwd": e.tmp}, spawn)
+	if on := e.switched(); len(on.Chats) != 1 || !strings.HasSuffix(on.Chats[0], ":4200:1111-aaaa") {
+		t.Fatalf("%+v %q", on, e.notices)
+	}
+	if len(got) != 1 || got[0].Result == nil {
+		t.Errorf("the chat that turned it on is not held: %+v", got)
+	}
+}

@@ -156,10 +156,10 @@ func decideHeavy(r *reader, cfg config, command string, who asker) (result answe
 				// By cost, nothing else starts until the caller's own approved call has.
 				result.Sibling = cfg.HeavySlots == 0
 				// In fixed mode, only if the turns are full and would not be without
-				// them: a turn that is free but kept for the queue is worth waiting for.
-				if !result.Sibling && load.running+load.waiting >= result.Limit {
-					load.waiting -= own
-					result.Sibling, _, _ = heavyVerdict(s, cfg, load)
+				// them, whoever else waits: a turn that is free but kept for the queue
+				// is worth waiting for.
+				if held := load.running + load.waiting; !result.Sibling {
+					result.Sibling = held >= result.Limit && held-own < result.Limit
 				}
 			}
 			if result.Allowed || result.Sibling { // neither asks again

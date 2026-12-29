@@ -120,3 +120,35 @@ func TestExtensionNeverPausesLongerThanAPlaceLasts(t *testing.T) {
 		t.Errorf("asked %d times in %d ms", asks, e.waited)
 	}
 }
+
+// Somebody waiting first does not change that the caller's own approval is what
+// fills the turns: waiting cannot help it.
+func TestASiblingIsToldSoWithSomebodyAhead(t *testing.T) {
+	s := newSandbox(t)
+	s.config(`{"heavy_slots": 2}`)
+	s.idle(32*gb, 16)
+	x := s.turn("x")
+	s.turn("y")
+	if a := s.turn("a"); a.Allowed {
+		t.Fatalf("%+v", a)
+	}
+	if z := s.turn("z", "--mantener", x.Approval); z.Allowed || !z.Sibling {
+		t.Errorf("%+v", z)
+	}
+}
+
+func TestReleasingAPlaceFreesTheQueue(t *testing.T) {
+	s := newSandbox(t)
+	s.config(`{"heavy_slots": 2}`)
+	s.idle(32*gb, 16)
+	s.turn("x")
+	y := s.turn("y")
+	if a, b := s.turn("a"), s.turn("b"); a.Allowed || b.Allowed {
+		t.Fatalf("%+v %+v", a, b)
+	}
+	s.aforo("liberar", "a") // it gives up its place
+	s.aforo("liberar", y.Approval)
+	if b := s.turn("b"); !b.Allowed {
+		t.Errorf("still behind the one that left: %+v", b)
+	}
+}

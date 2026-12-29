@@ -79,7 +79,17 @@ func (r *reader) liveChats(chats []string) []string {
 	})
 }
 
-// changeSwitches changes them while nobody else does, forgetting ended chats.
+// liveProjects drops the folders that are gone: nobody could enter one to turn
+// it off.
+func liveProjects(projects []string) []string {
+	return slices.DeleteFunc(projects, func(dir string) bool {
+		_, err := os.Stat(dir)
+		return errors.Is(err, fs.ErrNotExist)
+	})
+}
+
+// changeSwitches changes them while nobody else does, forgetting ended chats and
+// deleted folders.
 func changeSwitches(change func(*switches)) error {
 	var failed error
 	err := withLedger(func(*ledger) { // the lock of the approvals
@@ -90,6 +100,7 @@ func changeSwitches(change func(*switches)) error {
 		}
 		change(&on)
 		on.Chats = newReader().liveChats(on.Chats)
+		on.Projects = liveProjects(on.Projects)
 		failed = on.write()
 	})
 	return errors.Join(err, failed)
@@ -236,7 +247,7 @@ func (r *reader) whereOn(from int, cfg config) (onReport, error) {
 	if len(chats) > 0 {
 		chat = currentChat(from, cfg.ProcessNames)
 	}
-	return onReport{on.Todos, slices.Contains(chats, chat), len(chats), append([]string{}, on.Projects...)}, err
+	return onReport{on.Todos, slices.Contains(chats, chat), len(chats), append([]string{}, liveProjects(on.Projects)...)}, err
 }
 
 func (o onReport) text() string {

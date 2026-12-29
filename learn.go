@@ -31,6 +31,9 @@ const (
 	minEstimateMB    = 512
 	minEstimateCores = 1.0
 	minSamples       = 3 // fewer may all have missed the peak
+	// How long a line with steps to go waits for the next one once its shell
+	// has ended: a background call is never released.
+	stepSeconds = 60
 	// Early samples may cost 1/sampleShare of a core (0.33 %), with room for the
 	// few that a new job gets. Under the 0.5 % of S31 with everything else.
 	sampleShare = 300
@@ -46,18 +49,19 @@ func cpuTime() time.Duration {
 
 // watched is an approved heavy command whose job is being measured.
 type watched struct {
-	Approval  string   `json:"approval"`
-	Project   string   `json:"project"`
-	Label     string   `json:"label"`             // of its first heavy command: names the run
-	Waiting   []string `json:"waiting,omitempty"` // heavy commands of the line not seen yet
-	Granted   float64  `json:"granted"`
-	Ended     float64  `json:"ended,omitempty"` // when its call ended
-	processID          // of the job seen now; zero until there is one
-	Began     float64  `json:"began,omitempty"`
-	Seen      float64  `json:"seen,omitempty"`
-	MemoryMB  int      `json:"memory_mb,omitempty"` // highest measured
-	Cores     float64  `json:"cores,omitempty"`     // highest measured
-	Samples   int      `json:"samples,omitempty"`
+	Approval  string    `json:"approval"`
+	Project   string    `json:"project"`
+	Label     string    `json:"label"`             // of its first heavy command: names the run
+	Waiting   []string  `json:"waiting,omitempty"` // heavy commands of the line not seen yet
+	Granted   float64   `json:"granted"`
+	Ended     float64   `json:"ended,omitempty"` // when its call ended
+	processID           // of the job seen now; zero until there is one
+	Began     float64   `json:"began,omitempty"`
+	Seen      float64   `json:"seen,omitempty"`
+	MemoryMB  int       `json:"memory_mb,omitempty"` // highest measured
+	Cores     float64   `json:"cores,omitempty"`     // highest measured
+	Samples   int       `json:"samples,omitempty"`
+	Shell     processID `json:"shell"` // the parent of the job: it runs while the line does
 }
 
 // pastRun is one line of history.
@@ -129,8 +133,9 @@ func (l *ledger) watch(approval, project string, labels []string, now float64) {
 	if len(labels) == 0 || project == "" {
 		return
 	}
-	// The service empties the list; where there is none, age does.
-	l.Watch = slices.DeleteFunc(l.Watch, func(w watched) bool { return now-w.Granted > jobSeconds })
+	// Only the service sees a run, and it writes what it saw; what nobody has seen
+	// is dropped here by age, also where no service runs.
+	l.Watch = slices.DeleteFunc(l.Watch, func(w watched) bool { return w.Seen == 0 && now-w.Granted > jobSeconds })
 	l.Watch = append(l.Watch, watched{Approval: approval, Project: project, Label: labels[0], Waiting: labels, Granted: now})
 	l.Watch = l.Watch[max(0, len(l.Watch)-maxWatched):]
 }
@@ -186,8 +191,9 @@ func (l *ledger) finished(alive func(processID) bool, now float64) (runs []pastR
 			return w.Ended > 0 || age > jobSeconds
 		case alive(w.processID) && now-w.Began < jobSeconds:
 			return false
-		case w.Ended == 0 && len(w.Waiting) > 0 && age < jobSeconds:
-			return false // its call goes on: the next step may still come
+		case w.Ended == 0 && len(w.Waiting) > 0 && age < jobSeconds &&
+			(alive(w.Shell) || now-max(w.Seen, w.Began) < stepSeconds):
+			return false // the line goes on: the next step may still come
 		}
 		if w.Seen > 0 {
 			// A call in the background ends before its job does.
@@ -216,7 +222,9 @@ func (c *ceiling) learn() {
 		return
 	}
 	// Quick commands one after another would ask for early samples without end.
-	if wait := time.Until(c.paid); wait > 0 && pause < c.every {
+	// The slow sample always passes: otherwise a steady flow of new jobs would
+	// keep the older ones from ever being measured.
+	if wait := time.Until(c.paid); wait > 0 && pause < c.every && time.Since(c.sampled) < c.every*9/10 {
 		c.nudgeIn(wait)
 		return
 	}
@@ -246,6 +254,7 @@ func (c *ceiling) learn() {
 				if u.job == w.processID {
 					w.Seen, w.MemoryMB, w.Cores = now, max(w.MemoryMB, u.MemoryMB), max(w.Cores, u.Cores)
 					w.Samples++
+					w.Shell = c.r.parentOf(u.job)
 				}
 			}
 		}
@@ -261,6 +270,16 @@ func (c *ceiling) learn() {
 	if err != nil {
 		fmt.Fprintf(c.warn, "aforo: no pude anotar lo aprendido: %v\n", err)
 	}
+}
+
+// parentOf is the process that started id; zero if that cannot be told.
+func (r *reader) parentOf(id processID) processID {
+	if p := r.process(id.PID); p != nil {
+		if parent := r.process(p.ppid); parent != nil {
+			return processID{parent.pid, parent.start}
+		}
+	}
+	return processID{}
 }
 
 // youngestWatched is how long ago the newest watched job started, or was approved.
@@ -338,17 +357,19 @@ func appendHistory(runs []pastRun) error {
 
 // estimateFor is the highest of the last runs of this command in this folder,
 // plus 20 %. Runs sampled too little count if they are higher, but do not push
-// the others out.
+// the others out: only the last ones of those are looked at, in their own count.
 func estimateFor(history []pastRun, project, label string) (estimate, bool) {
 	var e estimate
-	found, full := 0, 0
+	found, full, thin := 0, 0, 0
 	for i := len(history) - 1; i >= 0 && full < lastRuns; i-- {
 		if r := history[i]; r.Project == project && r.Label == label {
-			found++
-			e.memoryMB, e.cores = max(e.memoryMB, r.MemoryMB), max(e.cores, r.Cores)
 			if r.Samples >= minSamples {
 				full++
+			} else if thin++; thin > lastRuns {
+				continue
 			}
+			found++
+			e.memoryMB, e.cores = max(e.memoryMB, r.MemoryMB), max(e.cores, r.Cores)
 		}
 	}
 	e.thin = full == 0

@@ -303,3 +303,15 @@ func TestInstallStopsWhenAnEarlierWriteFails(t *testing.T) {
 		})
 	}
 }
+
+// The extension goes first: if a service step fails, no new chat keeps asking a
+// tool that is half removed.
+func TestUninstallRemovesTheExtensionBeforeTheServiceSteps(t *testing.T) {
+	it := newInstallTest(t)
+	it.everything()
+	it.script("systemctl", `case "$*" in *disable*) exit 1 ;; esac`+"\n")
+	r := it.aforo("desinstalar")
+	if r.code == 0 || it.exists(".gentle-shell/agent/extensions/aforo.ts") || !it.exists(".local/bin/aforo") {
+		t.Errorf("%+v\n%s", r, it.snapshot())
+	}
+}
