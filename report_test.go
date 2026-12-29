@@ -485,6 +485,27 @@ func TestTheReportAndTheCountNameNothingOfYours(t *testing.T) {
 	has(t, text, counted("heavy commands", 2, 0, 3))
 }
 
+// A writer killed half way leaves its temporary file.
+func TestUninstallRemovesInterruptedWrites(t *testing.T) {
+	s := newSandbox(t)
+	s.cli("install")
+	left := []string{s.stateFile(".agent-peace-123"), s.stateFile("failures.json.456")}
+	for _, path := range left {
+		s.writeFile(path, "{", 0o600)
+	}
+	mine := s.stateFile("notes.txt")
+	s.writeFile(mine, "mine", 0o600)
+	s.cli("uninstall")
+	for _, path := range left {
+		if _, err := os.Stat(path); err == nil {
+			t.Errorf("%s stays", path)
+		}
+	}
+	if s.read(mine) != "mine" {
+		t.Error("a file that is not ours was removed")
+	}
+}
+
 func TestUninstallRemovesTheCount(t *testing.T) {
 	it := newInstallTest(t)
 	it.ok("install")

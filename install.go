@@ -539,7 +539,12 @@ func removal(p places, record installRecord, out io.Writer) ([][]step, error) {
 	if ours(p.binary, p.isBinary) {
 		last = append(last, remove(p.binary))
 	}
-	for _, path := range append([]string{p.history}, p.counted...) {
+	leftovers := append([]string{p.history}, p.counted...)
+	for _, pattern := range []string{".agent-peace-*", "failures.json.*"} { // of writes cut short
+		found, _ := filepath.Glob(filepath.Join(filepath.Dir(p.record), pattern))
+		leftovers = append(leftovers, found...)
+	}
+	for _, path := range leftovers {
 		if _, err := os.Lstat(path); err == nil {
 			last = append(last, remove(path))
 		}
