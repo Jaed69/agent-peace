@@ -22,6 +22,7 @@ type learnedRun struct {
 	Seconds  int     `json:"seconds"`
 	MemoryMB int     `json:"memory_mb"`
 	Cores    float64 `json:"cores"`
+	Samples  int     `json:"samples"`
 }
 
 func (s *sandbox) historyPath() string {
@@ -56,7 +57,7 @@ func (s *sandbox) seed(runs ...learnedRun) {
 
 // past is a run of label in the folder dir.
 func past(dir, label string, memoryMB int, cores float64) learnedRun {
-	return learnedRun{Label: label, Project: projectHash(dir), Seconds: 60, MemoryMB: memoryMB, Cores: cores}
+	return learnedRun{Label: label, Project: projectHash(dir), Seconds: 60, MemoryMB: memoryMB, Cores: cores, Samples: 3}
 }
 
 func (s *sandbox) project(name string) string {
@@ -345,7 +346,7 @@ func TestHistoryIsPerLabelAndProject(t *testing.T) {
 // the decision. Checked on the function because the moment lasts 0.1 s.
 func TestJobMissingFromTheMeasurementCounts(t *testing.T) {
 	old, late := processID{10, 100}, processID{20, 100100}
-	history := []pastRun{{Label: "cargo build", Project: "p", MemoryMB: 5000, Cores: 5}}
+	history := []pastRun{{Label: "cargo build", Project: "p", MemoryMB: 5000, Cores: 5, Samples: 3}}
 	l := &ledger{Watch: []watched{{Project: "p", Label: "cargo build", processID: late}}}
 	running := []labelled{{job: old, label: "npm test"}, {job: late, label: "cargo build"}}
 	load := heavyLoadOf(l, history, running, []jobUse{{job: old, MemoryMB: 300, Cores: 1}}, 1002)

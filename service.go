@@ -85,12 +85,18 @@ func pressureEvents(file string) (<-chan struct{}, error) {
 
 // loop calls tick now, every interval, and after an event, but never twice
 // within gap because of events.
-func loop(events <-chan struct{}, stop <-chan os.Signal, interval, gap time.Duration, tick func()) {
+func loop(events, wake <-chan struct{}, stop <-chan os.Signal, interval, gap time.Duration, tick func()) {
 	tick()
 	last := time.Now()
 	timer := time.NewTimer(interval)
 	defer timer.Stop()
 	soon := false
+	hurry := func() { // tick as soon as the gap allows
+		if !soon {
+			soon = true
+			timer.Reset(max(0, gap-time.Since(last)))
+		}
+	}
 	for {
 		select {
 		case <-stop:
@@ -99,10 +105,11 @@ func loop(events <-chan struct{}, stop <-chan os.Signal, interval, gap time.Dura
 			if !ok {
 				events, interval = nil, min(interval, noPSIInterval)
 				timer.Reset(interval)
-			} else if !soon {
-				soon = true
-				timer.Reset(max(0, gap-time.Since(last)))
+			} else {
+				hurry()
 			}
+		case <-wake:
+			hurry()
 		case <-timer.C:
 			tick()
 			last, soon = time.Now(), false
@@ -252,6 +259,9 @@ type ceiling struct {
 
 	every   time.Duration // how often the watched jobs are measured
 	sampled time.Time
+	wake    func()      // makes the loop tick soon; nil outside the service
+	nudge   *time.Timer // the next early sample
+	paid    time.Time   // until when the CPU of past samples is paid for
 }
 
 func newCeiling(warn io.Writer) *ceiling {
@@ -351,7 +361,19 @@ func serve(warn io.Writer) {
 		interval = test
 	}
 	c.every = interval
-	loop(events, stop, interval, pressureGap, func() {
+	wake := make(chan struct{}, 1)
+	c.wake = func() {
+		select {
+		case wake <- struct{}{}:
+		default: // one is waiting already
+		}
+	}
+	// The job starts just after its approval: look once it has had time to.
+	if err := listen(func() { time.AfterFunc(min(pressureGap, c.every), c.wake) }); err != nil {
+		fmt.Fprintf(warn, "aforo: no puedo recibir avisos (%v); los trabajos cortos se me pueden escapar\n", err)
+	}
+	defer os.Remove(wakePath())
+	loop(events, wake, stop, interval, pressureGap, func() {
 		c.tick()
 		c.learn()
 		c.r.noteSwap()

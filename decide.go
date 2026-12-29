@@ -164,6 +164,9 @@ func decideHeavy(r *reader, cfg config, command string, who asker) (result answe
 			}
 		})
 		if err != nil || !unmeasured {
+			if result.Allowed {
+				wakeService() // to sample the new job soon
+			}
 			return result, err
 		}
 	}

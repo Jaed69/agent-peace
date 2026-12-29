@@ -200,8 +200,10 @@ func heavyVerdict(s snapshot, cfg config, load heavyLoad) (allowed bool, reason 
 		need = max(need, job.MemoryMB*6/5)
 		cores += job.Cores
 	}
-	if load.next != nil {
-		need = load.next.memoryMB
+	if n := load.next; n != nil && n.thin {
+		need = max(need, n.memoryMB)
+	} else if n != nil {
+		need = n.memoryMB
 	}
 	if free < need {
 		return no("memoria: quedan %s libres sobre la reserva y otro trabajo puede pedir %s", gigabytes(max(free, 0)), gigabytes(need))
@@ -210,8 +212,10 @@ func heavyVerdict(s snapshot, cfg config, load heavyLoad) (allowed bool, reason 
 		return false, "falta medir lo que gastan los trabajos en marcha", true
 	}
 	more := max(cores, minJobCores)
-	if load.next != nil {
-		more = load.next.cores
+	if n := load.next; n != nil && n.thin {
+		more = max(more, n.cores)
+	} else if n != nil {
+		more = n.cores
 	}
 	if cores+more > float64(s.cores) {
 		return no("CPU: lo que está en marcha usa %.1f núcleos y otro puede pedir %.1f, pero hay %d", cores, more, s.cores)

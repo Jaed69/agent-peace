@@ -10,6 +10,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"math"
@@ -19,6 +20,7 @@ import (
 	"runtime/debug"
 	"slices"
 	"strings"
+	"syscall"
 	"time"
 )
 
@@ -28,7 +30,19 @@ const (
 	lastRuns         = 5 // the runs an estimate looks at
 	minEstimateMB    = 512
 	minEstimateCores = 1.0
+	minSamples       = 3 // fewer may all have missed the peak
+	// Early samples may cost 1/sampleShare of a core (0.33 %), with room for the
+	// few that a new job gets. Under the 0.5 % of S31 with everything else.
+	sampleShare = 300
+	sampleBurst = 20 * time.Second
 )
+
+// cpuTime is what this process has used.
+func cpuTime() time.Duration {
+	var use syscall.Rusage
+	_ = syscall.Getrusage(syscall.RUSAGE_SELF, &use)
+	return time.Duration(use.Utime.Nano() + use.Stime.Nano())
+}
 
 // watched is an approved heavy command whose job is being measured.
 type watched struct {
@@ -43,6 +57,7 @@ type watched struct {
 	Seen      float64  `json:"seen,omitempty"`
 	MemoryMB  int      `json:"memory_mb,omitempty"` // highest measured
 	Cores     float64  `json:"cores,omitempty"`     // highest measured
+	Samples   int      `json:"samples,omitempty"`
 }
 
 // pastRun is one line of history.
@@ -52,12 +67,16 @@ type pastRun struct {
 	Seconds  int     `json:"seconds"`
 	MemoryMB int     `json:"memory_mb"`
 	Cores    float64 `json:"cores"`
+	Samples  int     `json:"samples"`
 }
 
 // estimate is what a command is expected to take.
 type estimate struct {
 	memoryMB int
 	cores    float64
+	// thin: no run was sampled enough, so it may only raise the rule for a
+	// command nobody knows.
+	thin bool
 }
 
 // labelled is a running heavy job and its short name.
@@ -165,13 +184,13 @@ func (l *ledger) finished(alive func(processID) bool, now float64) (runs []pastR
 			return w.Ended > 0 || age > jobSeconds
 		case alive(w.processID) && now-w.Began < jobSeconds:
 			return false
+		case w.Ended == 0 && len(w.Waiting) > 0 && age < jobSeconds:
+			return false // its call goes on: the next step may still come
 		}
 		if w.Seen > 0 {
-			end := w.Seen
-			if w.Ended > 0 {
-				end = w.Ended
-			}
-			runs = append(runs, pastRun{w.Label, w.Project, int(math.Round(end - w.Began)), w.MemoryMB, w.Cores})
+			// A call in the background ends before its job does.
+			seconds := int(math.Round(max(w.Seen, w.Ended) - w.Began))
+			runs = append(runs, pastRun{w.Label, w.Project, seconds, w.MemoryMB, w.Cores, w.Samples})
 		}
 		return true
 	})
@@ -181,14 +200,36 @@ func (l *ledger) finished(alive func(processID) bool, now float64) (runs []pastR
 // learn measures the jobs on the watch list and writes down those that ended.
 // With an empty list nothing else is read: at rest /proc is never walked.
 func (c *ceiling) learn() {
-	// Not more often under pressure, when ticks come every few seconds.
-	if time.Since(c.sampled) < c.every || len(readLedger().Watch) == 0 {
+	watch := readLedger().Watch
+	if len(watch) == 0 {
+		return
+	}
+	// A job is sampled soon after it starts, so that a short one is not missed,
+	// and then less and less often: at about 2, 4, 8 and 16 s, up to the slow tick.
+	floor := min(pressureGap, c.every)
+	age := youngestWatched(watch, c.r.now())
+	pause := min(max(age/2, floor), c.every)                    // between two samples
+	if wait := pause - time.Since(c.sampled); wait > pause/10 { // a timer may be early
+		c.nudgeIn(wait)
+		return
+	}
+	// Quick commands one after another would ask for early samples without end.
+	if wait := time.Until(c.paid); wait > 0 && pause < c.every {
+		c.nudgeIn(wait)
 		return
 	}
 	c.sampled = time.Now()
-	defer debug.FreeOSMemory() // reading /proc grows the heap: hand it back
+	if next := max(age, floor); next < c.every {
+		c.nudgeIn(next)
+	}
+	defer func(before time.Duration) {
+		debug.FreeOSMemory() // reading /proc grows the heap: hand it back
+		if oldest := time.Now().Add(-sampleBurst); c.paid.Before(oldest) {
+			c.paid = oldest
+		}
+		c.paid = c.paid.Add((cpuTime() - before) * sampleShare)
+	}(cpuTime())
 	use := c.r.measureJobs(c.cfg)
-	table := c.r.processes()
 	running := make([]labelled, len(use))
 	for i, u := range use {
 		running[i] = labelled{u.job, u.label}
@@ -202,11 +243,13 @@ func (c *ceiling) learn() {
 			for _, u := range use {
 				if u.job == w.processID {
 					w.Seen, w.MemoryMB, w.Cores = now, max(w.MemoryMB, u.MemoryMB), max(w.Cores, u.Cores)
+					w.Samples++
 				}
 			}
 		}
+		// Read here: a question may have claimed a job since the measurement.
 		runs = l.finished(func(id processID) bool {
-			p := table[id.PID]
+			p := c.r.process(id.PID)
 			return p != nil && p.start == id.Start
 		}, now)
 	})
@@ -218,31 +261,66 @@ func (c *ceiling) learn() {
 	}
 }
 
+// youngestWatched is how long ago the newest watched job started, or was approved.
+func youngestWatched(watch []watched, now float64) time.Duration {
+	age := math.MaxFloat64
+	for _, w := range watch {
+		age = min(age, now-max(w.Granted, float64(w.Start)/ticksPerSecond))
+	}
+	return time.Duration(max(age, 0) * float64(time.Second))
+}
+
+// nudgeIn wakes the service after wait, for the next sample.
+func (c *ceiling) nudgeIn(wait time.Duration) {
+	if c.wake == nil {
+		return
+	}
+	if c.nudge == nil {
+		c.nudge = time.AfterFunc(wait, c.wake)
+	} else {
+		c.nudge.Reset(wait)
+	}
+}
+
 // --- history ---
 
 func historyPath() string {
 	return filepath.Join(xdgDir("XDG_STATE_HOME", ".local/state"), "aforo/history.jsonl")
 }
 
-// readHistory is empty if there is no history or it is damaged: it starts again.
-func readHistory() (runs []pastRun) {
+// loadHistory is empty if there is no history, or if it is damaged: it starts
+// again. Any other problem is an error: the file may be whole.
+func loadHistory() (runs []pastRun, err error) {
 	data, err := os.ReadFile(historyPath())
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, nil
+	}
 	if err != nil {
-		return nil
+		return nil, err
 	}
 	for _, line := range bytes.Split(bytes.TrimSpace(data), []byte("\n")) {
 		var r pastRun
 		if json.Unmarshal(line, &r) != nil || r.Label == "" || r.Project == "" {
-			return nil
+			return nil, nil
 		}
 		runs = append(runs, r)
 	}
+	return runs, nil
+}
+
+// readHistory is for who only uses it: what cannot be read is not known.
+func readHistory() []pastRun {
+	runs, _ := loadHistory()
 	return runs
 }
 
 // appendHistory is only called by the service, once for each job that ends.
 func appendHistory(runs []pastRun) error {
-	all := append(readHistory(), runs...)
+	old, err := loadHistory()
+	if err != nil {
+		return err
+	}
+	all := append(old, runs...)
 	var lines bytes.Buffer
 	encoder := json.NewEncoder(&lines)
 	for _, r := range all[max(0, len(all)-maxHistory):] {
@@ -257,16 +335,21 @@ func appendHistory(runs []pastRun) error {
 }
 
 // estimateFor is the highest of the last runs of this command in this folder,
-// plus 20 %.
+// plus 20 %. Runs sampled too little count if they are higher, but do not push
+// the others out.
 func estimateFor(history []pastRun, project, label string) (estimate, bool) {
 	var e estimate
-	found := 0
-	for i := len(history) - 1; i >= 0 && found < lastRuns; i-- {
+	found, full := 0, 0
+	for i := len(history) - 1; i >= 0 && full < lastRuns; i-- {
 		if r := history[i]; r.Project == project && r.Label == label {
 			found++
 			e.memoryMB, e.cores = max(e.memoryMB, r.MemoryMB), max(e.cores, r.Cores)
+			if r.Samples >= minSamples {
+				full++
+			}
 		}
 	}
+	e.thin = full == 0
 	e.memoryMB = max(e.memoryMB*6/5, minEstimateMB)
 	e.cores = max(math.Round(e.cores*12)/10, minEstimateCores)
 	return e, found > 0
@@ -287,7 +370,7 @@ func heavyLoadOf(l *ledger, history []pastRun, running []labelled, use []jobUse,
 		}
 		i := slices.IndexFunc(l.Watch, func(w watched) bool { return w.processID == j.job })
 		if i >= 0 {
-			if e, ok := estimateFor(history, l.Watch[i].Project, l.Watch[i].Label); ok {
+			if e, ok := estimateFor(history, l.Watch[i].Project, l.Watch[i].Label); ok && !e.thin {
 				young[j.job] = e
 				continue
 			}
@@ -320,6 +403,7 @@ type known struct {
 	LastSeconds   int     `json:"last_seconds"`
 	EstimateMB    int     `json:"estimate_mb"`
 	EstimateCores float64 `json:"estimate_cores"`
+	FewSamples    bool    `json:"few_samples,omitempty"` // the estimate is at least that of an unknown command
 }
 
 func learned() []known {
@@ -329,7 +413,10 @@ func learned() []known {
 		i := slices.IndexFunc(list, func(k known) bool { return k.Label == r.Label && k.Project == r.Project })
 		if i < 0 {
 			e, _ := estimateFor(history, r.Project, r.Label)
-			list = append(list, known{Label: r.Label, Project: r.Project, EstimateMB: e.memoryMB, EstimateCores: e.cores})
+			if e.thin {
+				e.memoryMB, e.cores = max(e.memoryMB, minJobMB), max(e.cores, minJobCores)
+			}
+			list = append(list, known{Label: r.Label, Project: r.Project, EstimateMB: e.memoryMB, EstimateCores: e.cores, FewSamples: e.thin})
 			i = len(list) - 1
 		}
 		list[i].Runs++
@@ -351,7 +438,11 @@ func printLearned(out io.Writer, list []known) {
 		if project == here {
 			project += " (esta carpeta)"
 		}
-		fmt.Fprintf(out, "  %s · proyecto %s: %s y %.1f núcleos (%d ejecuciones, la última %d s)\n",
-			k.Label, project, gigabytes(k.EstimateMB), k.EstimateCores, k.Runs, k.LastSeconds)
+		note := ""
+		if k.FewSamples {
+			note = "; pocas muestras: como mínimo lo de un comando desconocido"
+		}
+		fmt.Fprintf(out, "  %s · proyecto %s: %s y %.1f núcleos (%d ejecuciones, la última %d s%s)\n",
+			k.Label, project, gigabytes(k.EstimateMB), k.EstimateCores, k.Runs, k.LastSeconds, note)
 	}
 }

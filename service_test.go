@@ -230,7 +230,7 @@ func TestEventsAreThrottled(t *testing.T) { // S18: at most one recalculation pe
 	done := make(chan struct{})
 	const gap = 100 * time.Millisecond
 	go func() {
-		loop(events, stopping, time.Hour, gap, func() { ticks <- time.Now() })
+		loop(events, nil, stopping, time.Hour, gap, func() { ticks <- time.Now() })
 		close(done)
 	}()
 	first := <-ticks

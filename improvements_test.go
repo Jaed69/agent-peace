@@ -94,7 +94,7 @@ func kill(cmd *exec.Cmd) {
 func (st *serviceTest) records() []string {
 	var files []string
 	_ = filepath.Walk(st.run, func(path string, info os.FileInfo, err error) error {
-		if err == nil && !info.IsDir() {
+		if err == nil && info.Mode().IsRegular() { // not the FIFO the service sleeps on
 			files = append(files, path)
 		}
 		return nil

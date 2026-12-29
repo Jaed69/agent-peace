@@ -76,14 +76,17 @@ ese número a la vez, sin mirar el costo.
 ### Lo que aprende
 
 No hay que lanzar nada de forma especial. Mientras corren comandos pesados aprobados, el servicio los
-mide cada 30 s, y al terminar cada uno anota una línea: nombre corto (`cargo test`, `npm run build`),
+mide: pronto al empezar (a los 2, 4, 8 y 16 s; quien aprueba lo despierta) y luego cada 30 s. Las
+muestras tempranas tienen un tope de CPU: con muchos comandos cortos seguidos se saltan. Una
+línea de varios pasos se anota cuando acaba su llamada. Al terminar cada uno anota una línea: nombre corto (`cargo test`, `npm run build`),
 una huella de la carpeta del proyecto, cuánto duró, su pico de memoria y los núcleos. Nunca la orden,
 sus argumentos ni rutas. Guarda 500 líneas como mucho en `~/.local/state/aforo/history.jsonl`.
 
 Para el mismo comando en el mismo proyecto calcula lo más alto de las últimas 5 veces más un 20 %
 (nunca menos de 0,5 GB y 1 núcleo) y usa eso en los puntos 3 y 4. Un trabajo conocido que acaba de
 empezar cuenta como lo que se calcula que gastará, sin esperar 10 s. `aforo aprendido` lo lista.
-Un comando que dura menos de 30 s puede no medirse nunca: sigue la regla de arriba.
+Una medida de menos de 3 muestras pudo perderse el pico: sube la estimación si es más alta, pero
+nunca la baja de lo que vale un comando desconocido (así, lo que dura menos de unos 8 s).
 
 ### Quién espera
 

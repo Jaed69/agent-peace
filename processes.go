@@ -58,28 +58,35 @@ func (r *reader) processes() processTable {
 		if err != nil {
 			continue
 		}
-		stat := string(r.read("proc/" + name + "/stat"))
-		// "pid (comm) state ppid ...": comm may contain spaces and parentheses.
-		open, end := strings.IndexByte(stat, '('), strings.LastIndexByte(stat, ')')
-		if open < 0 || end < open {
-			continue
+		if p := r.process(pid); p != nil {
+			table[pid] = p
 		}
-		fields := strings.Fields(stat[end+1:])
-		if len(fields) < 20 {
-			continue
-		}
-		p := &process{pid: pid, comm: stat[open+1 : end]}
-		p.ppid, _ = strconv.Atoi(fields[1])
-		user, _ := strconv.ParseInt(fields[11], 10, 64)
-		system, _ := strconv.ParseInt(fields[12], 10, 64)
-		p.cpuTicks = user + system
-		user, _ = strconv.ParseInt(fields[13], 10, 64)
-		system, _ = strconv.ParseInt(fields[14], 10, 64)
-		p.childTicks = user + system
-		p.start, _ = strconv.ParseInt(fields[19], 10, 64)
-		table[pid] = p
 	}
 	return table
+}
+
+// process reads one process; nil if there is none.
+func (r *reader) process(pid int) *process {
+	stat := string(r.read("proc/" + strconv.Itoa(pid) + "/stat"))
+	// "pid (comm) state ppid ...": comm may contain spaces and parentheses.
+	open, end := strings.IndexByte(stat, '('), strings.LastIndexByte(stat, ')')
+	if open < 0 || end < open {
+		return nil
+	}
+	fields := strings.Fields(stat[end+1:])
+	if len(fields) < 20 {
+		return nil
+	}
+	p := &process{pid: pid, comm: stat[open+1 : end]}
+	p.ppid, _ = strconv.Atoi(fields[1])
+	user, _ := strconv.ParseInt(fields[11], 10, 64)
+	system, _ := strconv.ParseInt(fields[12], 10, 64)
+	p.cpuTicks = user + system
+	user, _ = strconv.ParseInt(fields[13], 10, 64)
+	system, _ = strconv.ParseInt(fields[14], 10, 64)
+	p.childTicks = user + system
+	p.start, _ = strconv.ParseInt(fields[19], 10, 64)
+	return p
 }
 
 func (r *reader) argv(pid int) []string {
