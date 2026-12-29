@@ -312,6 +312,20 @@ func TestContainerJobIsItsCgroup(t *testing.T) {
 	}
 }
 
+// A build step runs under runc, started by dockerd itself, with no shim.
+func TestBuildStepBelongsToItsBuild(t *testing.T) {
+	s := newSandbox(t)
+	m := s.idle(32*gb, 16)
+	m.process(proc{pid: 5, argv: []string{"dockerd"}, start: 1})
+	m.process(proc{pid: 10, argv: []string{"docker", "build", "."}, start: 980, pssKB: 40 * mb})
+	m.process(proc{pid: 20, ppid: 5, argv: []string{"runc"}, start: 985})
+	m.process(proc{pid: 21, ppid: 20, argv: []string{"sh"}, start: 985, pssKB: 10 * mb})
+	m.process(proc{pid: 22, ppid: 21, argv: []string{"make"}, start: 985, pssKB: 3000 * mb})
+	if jobs := s.jobs(); len(jobs) != 1 || jobs[0].Name != "docker build" || jobs[0].MemoryMB != 3050 {
+		t.Errorf("%+v", jobs)
+	}
+}
+
 // --- refusal text ---
 
 func TestHeavyRefusalNamesNoFixedLimit(t *testing.T) {

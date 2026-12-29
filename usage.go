@@ -98,6 +98,9 @@ func (r *reader) footprints(table processTable, groups heavyGroups) []footprint 
 	var others []*process
 	for _, p := range table {
 		parent := table[p.ppid]
+		if parent != nil && strings.HasPrefix(parent.comm, "runc") {
+			parent = table[parent.ppid] // a build step: dockerd, runc, the step
+		}
 		if parent != nil && inEngine(parent) && !strings.HasPrefix(p.comm, "containerd") &&
 			!strings.HasPrefix(p.comm, "runc") && p.comm != "docker-proxy" {
 			others = append(others, p)
