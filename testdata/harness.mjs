@@ -3,14 +3,18 @@ import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 
-// With this set, the pauses between retries pass at once and are added up.
+// With this set, the pauses between retries pass at once: the clock only moves
+// by their length, so what the extension sees is exact.
 let waited = 0;
 if (process.env.AFORO_HARNESS_SKIP_PAUSES) {
 	const real = globalThis.setTimeout;
+	let now = Date.now();
+	Date.now = () => now;
 	globalThis.setTimeout = (callback, ms) => {
-		const pause = ms > 3000; // longer than the time given to one question
-		if (pause) waited += ms;
-		return real(callback, pause ? 1 : ms);
+		if (ms <= 3000) return real(callback, ms); // the time given to one question
+		waited += ms;
+		now += ms;
+		return real(callback, 1);
 	};
 }
 
@@ -26,6 +30,8 @@ async function emit(name, event, ctx) {
 
 const steps = JSON.parse(readFileSync(0, "utf8"));
 const results = [];
+const notices = [];
+const ui = { notify: (message) => notices.push(message) };
 for (const step of steps) {
 	if (step.end) {
 		await emit("tool_execution_end", { toolCallId: step.end, isError: step.isError ?? false }, {});
@@ -37,10 +43,10 @@ for (const step of steps) {
 	const result = await emit(
 		"tool_call",
 		{ toolName: step.tool, toolCallId: step.id ?? "call", input: step.input ?? {} },
-		{ signal: controller.signal },
+		{ signal: controller.signal, hasUI: true, ui },
 	);
 	clearTimeout(abort);
 	results.push({ result, ms: Date.now() - started });
 }
 const timers = process.getActiveResourcesInfo().filter((kind) => kind === "Timeout").length;
-process.stdout.write(JSON.stringify({ results, timers, waited }));
+process.stdout.write(JSON.stringify({ results, timers, waited, notices }));

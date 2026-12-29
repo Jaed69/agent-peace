@@ -138,18 +138,24 @@ func dockerJSON(remove bool, in io.Reader, out, errOut io.Writer) int {
 	}
 	o.newline = true
 	value, has := o.get(key)
+	// A result that was not written whole must not replace the file.
+	write := func(result []byte) int {
+		if _, err := out.Write(result); err != nil {
+			io.WriteString(errOut, "aforo: no pude escribir el resultado: "+err.Error()+"\n")
+			return 1
+		}
+		return 0
+	}
 	switch {
 	case has && string(value) != ours && !remove:
 		io.WriteString(errOut, "aforo: daemon.json ya tiene cgroup-parent "+string(value)+"; no lo cambio\n")
 		return 3
 	case remove && (!has || string(value) != ours):
-		_, _ = out.Write(data)
-		return 0
+		return write(data)
 	case remove:
 		o.remove(key)
 	default:
 		o.set(key, json.RawMessage(ours))
 	}
-	_, _ = out.Write(o.encode())
-	return 0
+	return write(o.encode())
 }

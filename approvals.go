@@ -15,7 +15,10 @@ import (
 	"time"
 )
 
-const approvalSeconds = 20
+const (
+	approvalSeconds = 20
+	lockWait        = time.Second
+)
 
 type approval struct {
 	ID      string  `json:"id"`
@@ -124,12 +127,19 @@ func release(id string) error {
 	})
 }
 
-// keep renews approvals whose owner is still waiting to start them.
+// keep renews approvals whose owner is still waiting to start them, also one
+// that the process of another call was matched to.
 func (b *book) keep(ids []string, now float64) {
-	for i := range b.Approvals {
-		if slices.Contains(ids, b.Approvals[i].ID) {
-			b.Approvals[i].Expires = now + approvalSeconds
+	renew := func(a *approval) {
+		if slices.Contains(ids, a.ID) {
+			a.Expires = now + approvalSeconds
 		}
+	}
+	for i := range b.Approvals {
+		renew(&b.Approvals[i])
+	}
+	for i := range b.Consumed {
+		renew(&b.Consumed[i].Approval)
 	}
 }
 
@@ -185,8 +195,15 @@ func withLedger(change func(*ledger)) error {
 		return err
 	}
 	defer lock.Close() // releases the lock
-	if err := syscall.Flock(int(lock.Fd()), syscall.LOCK_EX); err != nil {
-		return err
+	// A holder that hangs must not hang every tool call: give up and let it through.
+	for deadline := time.Now().Add(lockWait); ; time.Sleep(5 * time.Millisecond) {
+		err := syscall.Flock(int(lock.Fd()), syscall.LOCK_EX|syscall.LOCK_NB)
+		if err == nil {
+			break
+		}
+		if !errors.Is(err, syscall.EWOULDBLOCK) || time.Now().After(deadline) {
+			return fmt.Errorf("no pude tomar el candado de los permisos: %w", err)
+		}
 	}
 	l := readLedger()
 	change(&l)

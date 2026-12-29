@@ -32,6 +32,8 @@ sudo bash docker/instalar-docker.sh --quitar
 ```
 
 Si no reinicias Docker en ese momento, la próxima vez que lo corras te recuerda que está pendiente.
+Si el reinicio falla, muestra dónde quedó la copia anterior y cómo deshacer. `--quitar` funciona
+aunque `dockerd --validate` no.
 
 ## Pasarlo a un compañero
 
@@ -50,14 +52,17 @@ Compílalo para su procesador (`GOARCH=arm64` si es ARM). No funciona en Windows
 | Pesados a la vez | según memoria y núcleos, de 1 a 4. Sin ninguno en marcha, siempre se puede |
 | Qué es pesado | suites completas y builds, también dentro de `docker run`, `exec` y `compose run`. Nombrarlos (`echo`, `grep`, `command -v`, `--help`) no cuenta |
 | Trabajos largos | dejan de ocupar turno a los 30 min; los que no terminan solos (`compose up` sin `-d`, `--watch`) a los 5 min |
-| Techo de los agentes | RAM − reserva − zram − sistema y Docker, entre 40 % y 85 %. Frena, nunca mata |
+| Techo de los agentes | RAM − reserva − zram − sistema y Docker, entre 40 % y 85 %. Frena, nunca mata. Al parar, la unidad recupera el `MemoryHigh` y el peso de CPU que tenía |
 
-Si el agente no puede empezar algo, la extensión reintenta durante 20 s y luego lo rechaza con el
-motivo. Si lo único que estorba es otra llamada del mismo mensaje, lo rechaza al instante y pide
+Si el agente no puede empezar algo, la extensión reintenta durante 20 s (`AFORO_WAIT_MS`, en ms; con
+0 no espera) y luego lo rechaza con el motivo. Si lo único que estorba es otra llamada del mismo mensaje, lo rechaza al instante y pide
 lanzarlas una tras otra. Al terminar un comando pesado, su turno queda libre en el acto.
-Si `aforo` falta, falla o tarda más de 3 s, **deja pasar**.
+Si `aforo` falta, falla, tarda más de 3 s o no puede anotar el permiso en 1 s, **deja pasar**; la
+extensión avisa una vez por sesión cuando `aforo` no responde.
 
-El servicio duerme hasta que el kernel avisa de presión de memoria, o 30 s. No escribe en disco.
+El servicio duerme hasta que el kernel avisa de presión de memoria, o 30 s. No escribe en disco: solo
+anota en `$XDG_RUNTIME_DIR/aforo` (en memoria) lo que la unidad tenía antes, para devolverlo aunque
+el servicio muera. `aforo servicio --soltar` lo devuelve a mano y sale con 1 si no puede.
 `aforo estado` muestra cuánta memoria y CPU gasta él mismo.
 
 ## Ajustes
@@ -85,7 +90,9 @@ aforo desinstalar
 ```
 
 Quita el programa, el servicio y la extensión, y devuelve `max_concurrency` a como estaba (si no lo
-cambiaste tú después).
+cambiaste tú después). Si algo falla, el programa se queda para volver a correrlo. Sin gestor de
+servicios del usuario (nada que detener) termina igual. Si su registro
+(`~/.local/state/aforo/install.json`) está dañado, ni `instalar` ni `desinstalar` cambian nada.
 
 ## Lo que no resuelve
 

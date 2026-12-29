@@ -64,7 +64,9 @@ fi
 changed=no
 if ! { [ -f "$CONFIG" ] && cmp -s "$CONFIG" "$new"; } && { [ -f "$CONFIG" ] || [ "$action" = poner ]; }; then
 	changed=yes
-	dockerd --validate --config-file "$new" >/dev/null || fail "dockerd no acepta la configuración nueva; no cambié nada"
+	# Removing only takes our own key out, so it does not depend on the validator.
+	[ "$action" = quitar ] || dockerd --validate --config-file "$new" >/dev/null ||
+		fail "dockerd no acepta la configuración nueva; no cambié nada"
 	mkdir -p "$(dirname "$CONFIG")"
 	if [ -f "$CONFIG" ]; then
 		cp -p "$CONFIG" "$CONFIG.bak-aforo-$(date +%Y%m%d-%H%M%S)"
@@ -93,6 +95,17 @@ fi
 systemctl daemon-reload
 echo "Listo."
 
+restart_failed() {
+	local file backup=""
+	for file in "$CONFIG".bak-aforo-*; do # the names sort by date
+		[ ! -f "$file" ] || backup=$file
+	done
+	echo "aforo: Docker no se pudo reiniciar; mira: journalctl -u docker" >&2
+	[ -z "$backup" ] || echo "La última copia de la configuración anterior es: $backup" >&2
+	[ "$action" = quitar ] || echo "Para deshacer: sudo bash $0 --quitar" >&2
+	exit 1
+}
+
 if [ "$changed" = yes ] || restart_pending; then
 	[ "$changed" = yes ] || echo "Hay un reinicio de Docker pendiente: la configuración es más nueva que el Docker que está corriendo."
 	echo "Para que Docker lo use hay que reiniciarlo: los contenedores encendidos se detienen."
@@ -100,7 +113,7 @@ if [ "$changed" = yes ] || restart_pending; then
 	answer=n
 	read -r answer || true
 	case "$answer" in
-	[sS]*) systemctl restart docker ;;
+	[sS]*) systemctl restart docker || restart_failed ;;
 	*) echo "No lo reinicié. Cuando puedas: sudo systemctl restart docker" ;;
 	esac
 fi

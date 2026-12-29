@@ -12,7 +12,6 @@ import (
 	"io"
 	"io/fs"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"slices"
 	"strconv"
@@ -61,10 +60,17 @@ func settingsPath(agentHome string) string  { return filepath.Join(agentHome, "s
 
 // previous is what max_concurrency was before we set it.
 type previous struct {
-	Had     bool            `json:"had"`
-	Value   json.RawMessage `json:"value,omitempty"`
-	Set     string          `json:"set"`
-	Created bool            `json:"created"` // the file did not exist
+	Had   bool            `json:"had"`
+	Value json.RawMessage `json:"value,omitempty"`
+	Set   string          `json:"set"`
+	// Replaced is our earlier value, still in the file until Set is written.
+	Replaced string `json:"replaced,omitempty"`
+	Created  bool   `json:"created"` // the file did not exist
+}
+
+// ours reports whether aforo wrote this value.
+func (p previous) ours(value string) bool {
+	return value == p.Set || p.Replaced != "" && value == p.Replaced
 }
 
 type installRecord struct {
@@ -72,15 +78,25 @@ type installRecord struct {
 	Settings   map[string]previous `json:"settings"`
 }
 
-func readRecord(path string) installRecord {
+// readRecord is empty only if there is no file: a damaged one is an error, since
+// going on would lose what has to be restored.
+func readRecord(path string) (installRecord, error) {
+	empty := installRecord{Settings: map[string]previous{}}
+	data, err := os.ReadFile(path)
+	if errors.Is(err, fs.ErrNotExist) {
+		return empty, nil
+	}
 	var record installRecord
-	if data, err := os.ReadFile(path); err == nil {
-		_ = json.Unmarshal(data, &record)
+	if err == nil {
+		err = json.Unmarshal(data, &record)
 	}
-	if record.Settings == nil {
-		record.Settings = map[string]previous{}
+	if err == nil && (len(record.AgentHomes) == 0 || len(record.Settings) == 0) {
+		err = errors.New("está incompleto")
 	}
-	return record
+	if err != nil {
+		return empty, fmt.Errorf("%s está dañado (%w); corrígelo, o bórralo y revisa tú %s", path, err, concurrencyKey)
+	}
+	return record, nil
 }
 
 // step is one change, described before it is made.
@@ -151,13 +167,31 @@ func realPath(path string) string {
 }
 
 func systemctl(args ...string) step {
-	args = append([]string{"--user"}, args...)
-	return step{"systemctl " + strings.Join(args, " "), func() error {
-		if out, err := exec.Command("systemctl", args...).CombinedOutput(); err != nil {
-			return fmt.Errorf("systemctl %s: %v %s", strings.Join(args, " "), err, out)
+	return step{"systemctl --user " + strings.Join(args, " "), func() error { return runSystemctl(args...) }}
+}
+
+func serviceRunning() bool {
+	r := newReader()
+	for pid := range r.processes() {
+		if argv := r.argv(pid); len(argv) > 1 && filepath.Base(argv[0]) == "aforo" && argv[1] == "servicio" {
+			return true
 		}
-		return nil
-	}}
+	}
+	return false
+}
+
+// unlessGone lets uninstall go on when there is no service manager and no
+// service: there is nothing to stop. gone then does by hand what is left.
+func unlessGone(s step, gone func() error) step {
+	apply := s.apply
+	s.apply = func() error {
+		err := apply()
+		if errors.Is(err, errNoManager) && !serviceRunning() {
+			return gone()
+		}
+		return err
+	}
+	return s
 }
 
 // carryOut prints or applies the steps. A failed one does not stop the rest.
@@ -188,14 +222,14 @@ func install(dryRun bool, out, errOut io.Writer) int {
 	}
 	settings := settingsPath(p.agentHome)
 	o, mode, exists, settingsErr := readSettings(settings)
-	problems := errors.Join(err, settingsErr,
+	record, recordErr := readRecord(p.record)
+	problems := errors.Join(err, settingsErr, recordErr,
 		foreign(p.binary, isBinary), foreign(p.unit, isUnit), foreign(extensionPath(p.agentHome), isExtension))
 	if problems != nil {
 		fmt.Fprintf(errOut, "aforo: no instalé nada.\n%v\n", problems)
 		return 1
 	}
 
-	record := readRecord(p.record)
 	if !slices.Contains(record.AgentHomes, p.agentHome) {
 		record.AgentHomes = append(record.AgentHomes, p.agentHome)
 	}
@@ -203,35 +237,47 @@ func install(dryRun bool, out, errOut io.Writer) int {
 	current, has := o.get(concurrencyKey)
 	before, known := record.Settings[settings]
 	// Keep the original value unless the user changed it since the last install.
-	if !known || !has || string(current) != before.Set {
+	if !known || !has || !before.ours(string(current)) {
 		before = previous{Had: has, Value: current, Created: !exists}
+		known = false
 	}
-	before.Set = wanted
-	record.Settings[settings] = before
-	recordData, err := json.MarshalIndent(record, "", "  ")
-	if err != nil {
-		fmt.Fprintln(errOut, "aforo:", err)
-		return 1
+	before.Set, before.Replaced = wanted, ""
+	if known && string(current) != wanted {
+		before.Replaced = string(current)
+	}
+	// encode cannot fail: the record holds only values read from valid JSON.
+	encode := func() []byte {
+		record.Settings[settings] = before
+		data, _ := json.MarshalIndent(record, "", "  ")
+		return data
+	}
+	recordData := encode()
+	// Once the settings hold the new value, the earlier one is no longer ours.
+	var confirm []step
+	if before.Replaced != "" {
+		before.Replaced = ""
+		final := encode()
+		confirm = []step{{"confirmar en " + p.record, func() error { return writeAtomic(p.record, final, 0o600) }}}
 	}
 
 	unit := strings.ReplaceAll(unitTemplate, "{{AFORO}}", strings.ReplaceAll(p.binary, "%", "%%"))
 	files := put(p.binary, program, 0o755)
 	files = append(files, put(p.unit, []byte(unit), 0o644)...)
 	files = append(files, put(extensionPath(p.agentHome), extensionSource, 0o644)...)
-	var steps []step
+	var change []step
 	if !has || string(current) != wanted {
 		o.set(concurrencyKey, json.RawMessage(wanted))
-		steps = append(steps, step{fmt.Sprintf("poner %s = %s en %s", concurrencyKey, wanted, settings), func() error {
+		change = append(change, step{fmt.Sprintf("poner %s = %s en %s", concurrencyKey, wanted, settings), func() error {
 			if err := os.MkdirAll(filepath.Dir(settings), 0o755); err != nil {
 				return err
 			}
 			return writeAtomic(realPath(settings), o.encode(), mode)
 		}})
 	}
-	steps = append(steps, systemctl("daemon-reload"), systemctl("enable", "aforo.service"), systemctl("restart", "aforo.service"))
+	service := []step{systemctl("daemon-reload"), systemctl("enable", "aforo.service"), systemctl("restart", "aforo.service")}
 	// The record goes first and alone: without it the original settings could not be
 	// restored. The settings only change once the files that need them are there.
-	for _, group := range [][]step{put(p.record, recordData, 0o600), files, steps} {
+	for _, group := range [][]step{put(p.record, recordData, 0o600), files, change, confirm, service} {
 		if code := carryOut(group, dryRun, out, errOut); code != 0 {
 			fmt.Fprintln(errOut, "aforo: no terminé. Corrige lo de arriba y vuelve a correr: aforo instalar")
 			return code
@@ -254,7 +300,7 @@ func restore(path string, before previous, out io.Writer) ([]step, error) {
 		return nil, err
 	}
 	current, has := o.get(concurrencyKey)
-	if !has || string(current) != before.Set {
+	if !has || !before.ours(string(current)) {
 		if has == before.Had && string(current) == string(before.Value) {
 			return nil, nil // already restored by an earlier run
 		}
@@ -276,14 +322,18 @@ func restore(path string, before previous, out io.Writer) ([]step, error) {
 
 func uninstall(dryRun bool, out, errOut io.Writer) int {
 	p := locate()
-	record := readRecord(p.record)
+	record, recordErr := readRecord(p.record)
+	if recordErr != nil {
+		fmt.Fprintf(errOut, "aforo: no quité nada.\n%v\nDespués vuelve a correr: aforo desinstalar\n", recordErr)
+		return 1
+	}
 	ours := func(path string, is func([]byte) bool) bool {
 		data, err := os.ReadFile(path)
 		return err == nil && is(data)
 	}
 	// The settings go first: if one cannot be read or written, nothing else is
 	// removed and `desinstalar` can be run again once it is fixed.
-	var settings, steps, stop, last []step
+	var settings, steps, stop, release, unit, last []step
 	var problems error
 	for path, before := range record.Settings {
 		restored, err := restore(path, before, out)
@@ -295,11 +345,18 @@ func uninstall(dryRun bool, out, errOut io.Writer) int {
 		return 1
 	}
 	if ours(p.unit, isUnit) {
-		// The unit file stays until the service is stopped: a retry looks for it.
-		stop = append(stop, systemctl("disable", "--now", "aforo.service"))
-		last = append(last,
-			step{"soltar el techo de memoria de los agentes", func() error { releaseCeiling(errOut); return nil }},
-			remove(p.unit), systemctl("daemon-reload"))
+		// The unit file stays until the service is stopped and the ceiling lifted:
+		// a retry looks for it.
+		stop = []step{unlessGone(systemctl("disable", "--now", "aforo.service"), func() error {
+			wants := filepath.Join(filepath.Dir(p.unit), "default.target.wants/aforo.service")
+			if err := os.Remove(wants); !errors.Is(err, fs.ErrNotExist) {
+				return err
+			}
+			return nil
+		})}
+		// Without a manager there is no unit left that could hold a ceiling.
+		release = []step{unlessGone(step{"soltar el techo de memoria de los agentes", releaseCeiling}, forgetLimits)}
+		unit = []step{remove(p.unit), unlessGone(systemctl("daemon-reload"), func() error { return nil })}
 	}
 	homes := record.AgentHomes
 	if !slices.Contains(homes, p.agentHome) {
@@ -320,11 +377,11 @@ func uninstall(dryRun bool, out, errOut io.Writer) int {
 			return err
 		}})
 	}
-	if len(settings)+len(steps)+len(stop)+len(last) == 0 {
+	if len(settings)+len(steps)+len(stop)+len(last) == 0 { // release and unit go with stop
 		fmt.Fprintln(out, "No había nada de aforo que quitar.")
 	}
 	// The program and its record stay while anything else is left to undo.
-	for _, group := range [][]step{settings, steps, stop, last} {
+	for _, group := range [][]step{settings, steps, stop, release, unit, last} {
 		if code := carryOut(group, dryRun, out, errOut); code != 0 {
 			fmt.Fprintln(errOut, "aforo: no terminé. Corrige lo de arriba y vuelve a correr: aforo desinstalar")
 			return code

@@ -2,19 +2,25 @@ package main
 
 // `aforo servicio`: keeps the memory ceiling of the agents in step with the
 // machine. It sleeps until the kernel reports memory pressure, or a slow tick.
-// It writes nothing to disk and starts systemctl only to change something.
+// It starts systemctl only to change something, and writes one small record in
+// the runtime folder (memory, not disk) with what the unit had before.
 
 import (
 	"context"
+	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"os/exec"
 	"os/signal"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"runtime/debug"
 	"strconv"
+	"strings"
 	"syscall"
 	"time"
 )
@@ -45,16 +51,20 @@ func pressureEvents(file string) (<-chan struct{}, error) {
 		return nil, err
 	}
 	poller, err := syscall.EpollCreate1(syscall.EPOLL_CLOEXEC)
-	if err == nil {
-		err = syscall.EpollCtl(poller, syscall.EPOLL_CTL_ADD, fd, &syscall.EpollEvent{Events: syscall.EPOLLPRI, Fd: int32(fd)})
-	}
 	if err != nil {
+		syscall.Close(fd)
+		return nil, err
+	}
+	if err := syscall.EpollCtl(poller, syscall.EPOLL_CTL_ADD, fd, &syscall.EpollEvent{Events: syscall.EPOLLPRI, Fd: int32(fd)}); err != nil {
+		syscall.Close(poller)
 		syscall.Close(fd)
 		return nil, err
 	}
 	events := make(chan struct{}, 1)
 	go func() {
 		defer close(events)
+		defer syscall.Close(fd)
+		defer syscall.Close(poller)
 		var ready [1]syscall.EpollEvent
 		for {
 			n, err := syscall.EpollWait(poller, ready[:], -1)
@@ -121,15 +131,88 @@ func (r *reader) unitCgroup(unit string) (string, bool) {
 	return "", false
 }
 
-func setProperties(warn io.Writer, unit string, properties ...string) bool {
+// errNoManager: there is no user service manager to talk to, so nothing runs under it.
+var errNoManager = errors.New("no hay gestor de servicios del usuario")
+
+// The bus socket is not there, as opposed to a manager that refused or failed.
+var unreachable = regexp.MustCompile(`Failed to connect to .*(No such file or directory|No medium found|not defined)`)
+
+func runSystemctl(args ...string) error {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
-	args := append([]string{"--user", "set-property", "--runtime", unit}, properties...)
-	if out, err := exec.CommandContext(ctx, "systemctl", args...).CombinedOutput(); err != nil {
-		fmt.Fprintf(warn, "aforo: systemctl falló: %v %s\n", err, out)
-		return false
+	args = append([]string{"--user"}, args...)
+	cmd := exec.CommandContext(ctx, "systemctl", args...)
+	cmd.Env = append(os.Environ(), "LC_ALL=C") // for the message above
+	out, err := cmd.CombinedOutput()
+	if err == nil {
+		return nil
 	}
-	return true
+	if unreachable.Match(out) {
+		err = errNoManager
+	}
+	return fmt.Errorf("systemctl %s: %w %s", strings.Join(args, " "), err, out)
+}
+
+func setProperties(unit string, properties ...string) error {
+	return runSystemctl(append([]string{"set-property", "--runtime", unit}, properties...)...)
+}
+
+// limits is what a unit had before aforo changed it.
+type limits struct {
+	Unit   string `json:"unit"` // "" means nothing was changed
+	High   string `json:"memory_high"`
+	Weight string `json:"cpu_weight"` // "" resets it
+}
+
+func limitsPath() string { return filepath.Join(stateDir(), "ceiling.json") }
+
+func readLimits() limits {
+	var l limits
+	data, err := os.ReadFile(limitsPath())
+	if err != nil || json.Unmarshal(data, &l) != nil {
+		return limits{}
+	}
+	return l
+}
+
+func (r *reader) limitsOf(unit, dir string) limits {
+	l := limits{Unit: unit, High: r.text(dir + "/memory.high"), Weight: r.text(dir + "/cpu.weight")}
+	if l.High == "" || l.High == "max" {
+		l.High = "infinity"
+	}
+	if l.Weight == "100" { // the default
+		l.Weight = ""
+	}
+	return l
+}
+
+func saveLimits(l limits) error {
+	if err := privateDir(stateDir()); err != nil {
+		return err
+	}
+	data, err := json.Marshal(l)
+	if err != nil {
+		return err
+	}
+	return writeAtomic(limitsPath(), data, 0o600)
+}
+
+func forgetLimits() error {
+	if err := os.Remove(limitsPath()); !errors.Is(err, fs.ErrNotExist) {
+		return err
+	}
+	return nil
+}
+
+// restoreLimits gives a unit back what it had. The record stays unless it worked.
+func restoreLimits(l limits) error {
+	if l.Unit == "" {
+		return nil
+	}
+	if err := setProperties(l.Unit, "MemoryHigh="+l.High, "CPUWeight="+l.Weight); err != nil {
+		return err
+	}
+	return forgetLimits()
 }
 
 type ceiling struct {
@@ -139,13 +222,12 @@ type ceiling struct {
 	configData []byte // to parse the config only when it changes
 	cfg        config
 
-	unit         string // unit we changed, "" if none
-	lastMB       int    // last value set, 0 to set it again
-	weightBefore string
+	before limits // of the unit we changed; kept on file for a restart after a crash
+	lastMB int    // last value set, 0 to set it again
 }
 
 func newCeiling(warn io.Writer) *ceiling {
-	return &ceiling{r: newReader(), warn: warn, cfg: defaultConfig()}
+	return &ceiling{r: newReader(), warn: warn, cfg: defaultConfig(), before: readLimits()}
 }
 
 func (c *ceiling) reloadConfig() {
@@ -160,8 +242,8 @@ func (c *ceiling) reloadConfig() {
 
 func (c *ceiling) tick() {
 	c.reloadConfig()
-	if c.unit != "" && c.unit != c.cfg.AgentUnit {
-		c.release()
+	if c.before.Unit != "" && c.before.Unit != c.cfg.AgentUnit && !c.release() {
+		return // tried again on the next tick
 	}
 	dir, running := c.r.unitCgroup(c.cfg.AgentUnit)
 	if !running {
@@ -174,42 +256,38 @@ func (c *ceiling) tick() {
 	}
 	properties := []string{"MemoryHigh=" + strconv.Itoa(value) + "M"}
 	if c.lastMB == 0 {
-		if c.unit == "" {
-			// 100 is the default and 60 is ours: both mean "reset it" later.
-			if weight := c.r.text(dir + "/cpu.weight"); weight != "100" && weight != "60" {
-				c.weightBefore = weight
-			}
-		}
 		properties = append([]string{"CPUWeight=60"}, properties...)
 	}
-	if setProperties(c.warn, c.cfg.AgentUnit, properties...) {
-		c.lastMB, c.unit = value, c.cfg.AgentUnit
+	if c.before.Unit == "" {
+		c.before = c.r.limitsOf(c.cfg.AgentUnit, dir)
 	}
-}
-
-func (c *ceiling) release() {
-	if c.unit != "" {
-		setProperties(c.warn, c.unit, "MemoryHigh=infinity", "CPUWeight="+c.weightBefore)
-		c.unit, c.lastMB, c.weightBefore = "", 0, ""
-	}
-}
-
-// releaseCeiling lifts a ceiling left behind by a service that died.
-func releaseCeiling(warn io.Writer) {
-	cfg := loadConfig(warn)
-	r := newReader()
-	if dir, running := r.unitCgroup(cfg.AgentUnit); running {
-		if high := r.text(dir + "/memory.high"); high == "" || high == "max" {
-			return
-		}
-	} else {
-		dropIn := filepath.Join(os.Getenv("XDG_RUNTIME_DIR"), "systemd/user.control", cfg.AgentUnit+".d")
-		if _, err := os.Stat(dropIn); err != nil || os.Getenv("XDG_RUNTIME_DIR") == "" {
+	// Recorded first: what cannot be undone is not changed. Written only if the
+	// record is missing or differs (`--soltar` by hand removes it).
+	if readLimits() != c.before {
+		if err := saveLimits(c.before); err != nil {
+			fmt.Fprintf(c.warn, "aforo: no puedo anotar los límites anteriores: %v\n", err)
 			return
 		}
 	}
-	setProperties(warn, cfg.AgentUnit, "MemoryHigh=infinity")
+	if err := setProperties(c.cfg.AgentUnit, properties...); err != nil {
+		fmt.Fprintf(c.warn, "aforo: %v\n", err)
+		return
+	}
+	c.lastMB = value
 }
+
+// release forgets the unit only if it got its own limits back.
+func (c *ceiling) release() bool {
+	if err := restoreLimits(c.before); err != nil {
+		fmt.Fprintf(c.warn, "aforo: %v\n", err)
+		return false
+	}
+	c.before, c.lastMB = limits{}, 0
+	return true
+}
+
+// releaseCeiling undoes what a service that died left behind.
+func releaseCeiling() error { return restoreLimits(readLimits()) }
 
 func serve(warn io.Writer) {
 	// Small on purpose: one thread of Go code and an eager collector.

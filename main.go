@@ -17,7 +17,8 @@ const help = `aforo: cuánto trabajo aguanta esta máquina ahora mismo.
   aforo agente [--json]     ¿puede empezar otro subagente? (si dice sí, aparta el cupo)
   aforo pesado [--json]     ¿puede empezar este comando? (la orden va por la entrada estándar)
   aforo liberar ID          devuelve un permiso que ya no se usa (lo hace la extensión)
-  aforo servicio            ajusta el techo de memoria de los agentes (lo corre systemd)
+  aforo servicio [--soltar] ajusta el techo de memoria de los agentes (lo corre systemd);
+                            --soltar devuelve los límites anteriores (sale con 1 si no puede)
   aforo instalar [--dry-run]     instala para tu usuario, sin root
   aforo desinstalar [--dry-run]  deja todo como estaba
   aforo ayuda               esta ayuda
@@ -97,7 +98,10 @@ func run(args []string, in io.Reader, out, errOut io.Writer) int {
 		}
 	case "servicio":
 		if opts.flags["--soltar"] {
-			releaseCeiling(errOut)
+			if err := releaseCeiling(); err != nil {
+				fmt.Fprintf(errOut, "aforo: %v\n", err)
+				return 1
+			}
 		} else {
 			serve(errOut)
 		}

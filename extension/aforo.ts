@@ -5,7 +5,11 @@ import { existsSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 
-const setting = (name: string, fallback: number) => Number(process.env[name]) || fallback;
+// Milliseconds from the environment. 0 is a value: AFORO_WAIT_MS=0 means no wait.
+function setting(name: string, fallback: number): number {
+	const value = Number(process.env[name] || fallback);
+	return value >= 0 ? value : fallback;
+}
 
 // A cheap superset of what `aforo pesado` calls heavy, so ordinary commands start no process.
 const MAY_BE_HEAVY =
@@ -65,7 +69,7 @@ function ask(args: string[], input: string, signal?: AbortSignal): Promise<Answe
 			resolve(answer);
 		};
 		const cancel = () => finish(null);
-		const timer = setTimeout(cancel, setting("AFORO_TIMEOUT_MS", 3000));
+		const timer = setTimeout(cancel, setting("AFORO_TIMEOUT_MS", 3000) || 3000);
 		signal?.addEventListener("abort", cancel);
 		child.on("error", cancel);
 		child.stdin?.on("error", () => {});
@@ -116,6 +120,7 @@ export default function (pi: any) {
 	// Approvals of calls that have not finished: sibling calls are all checked before any of them runs,
 	// so theirs must be kept alive while a later one waits.
 	const held = new Map<string, { approval: string; tool: string }>();
+	let warned = false; // once per session: every call would repeat it
 
 	const gate = async (event: any, ctx: any) => {
 		const tool = String(event.toolName).toLowerCase();
@@ -129,17 +134,23 @@ export default function (pi: any) {
 		} else if (tool !== "subagent_run" && tool !== "subagent_continue") return;
 
 		const signal: AbortSignal | undefined = ctx?.signal;
-		const every = setting("AFORO_RETRY_MS", 5000);
-		const retries = Math.floor(setting("AFORO_WAIT_MS", 20000) / every);
-		for (let attempt = 0; ; attempt++) {
+		const every = setting("AFORO_RETRY_MS", 5000) || 5000;
+		// A time, not a number of tries: slow answers do not stretch the wait.
+		const deadline = Date.now() + setting("AFORO_WAIT_MS", 20000);
+		for (;;) {
 			const keep = [...held.values()].flatMap(({ approval }) => ["--mantener", approval]);
 			const answer = await ask([kind, "--json", ...keep], input, signal);
 			// Recorded even if aborted meanwhile: the end of the call gives it back.
 			if (answer?.approval) held.set(event.toolCallId, { approval: answer.approval, tool });
 			if (signal?.aborted) return refusal(kind, answer);
+			if (!answer && !warned && ctx?.hasUI) {
+				warned = true;
+				ctx.ui.notify("aforo no responde: las llamadas pasan sin control. Revisa con: aforo estado", "warning");
+			}
 			if (answer?.allowed !== false) return;
-			if (answer.sibling || attempt >= retries) return refusal(kind, answer);
-			await pause(every, signal);
+			const left = deadline - Date.now();
+			if (answer.sibling || left <= 0) return refusal(kind, answer);
+			await pause(Math.min(every, left), signal);
 			if (signal?.aborted) return refusal(kind, answer);
 		}
 	};

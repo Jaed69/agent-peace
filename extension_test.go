@@ -26,6 +26,7 @@ type extensionTest struct {
 	*sandbox
 	node, log, stdin, answers string
 	waited                    int // ms of skipped pauses in the last play
+	notices                   []string
 }
 
 const (
@@ -51,7 +52,7 @@ line=$(sed -n "${n}p" "`+e.answers+`")
 printf '%s\n' "$line"
 `)
 	s.env["AFORO_RETRY_MS"] = "10"
-	s.env["AFORO_WAIT_MS"] = "50"
+	s.env["AFORO_WAIT_MS"] = "2000"
 	return e
 }
 
@@ -70,6 +71,7 @@ func (e *extensionTest) play(steps ...act) []outcome {
 		Results []outcome
 		Timers  int
 		Waited  int
+		Notices []string
 	}
 	if err := json.Unmarshal(out.Bytes(), &got); err != nil {
 		e.t.Fatalf("%q %s", out.String(), errOut.String())
@@ -77,7 +79,7 @@ func (e *extensionTest) play(steps ...act) []outcome {
 	if got.Timers != 0 {
 		e.t.Errorf("%d timers left while idle", got.Timers)
 	}
-	e.waited = got.Waited
+	e.waited, e.notices = got.Waited, got.Notices
 	return got.Results
 }
 
@@ -127,6 +129,8 @@ func TestExtensionForgetsFinishedCalls(t *testing.T) {
 
 func TestExtensionRetriesThenBlocks(t *testing.T) {
 	e := newExtensionTest(t, no)
+	e.env["AFORO_RETRY_MS"], e.env["AFORO_WAIT_MS"] = "5000", "25000"
+	e.env["AFORO_HARNESS_SKIP_PAUSES"] = "1"
 	got := e.play(spawn)
 	if got[0].Result == nil || !got[0].Result.Block {
 		t.Fatalf("%+v", got)
@@ -136,7 +140,7 @@ func TestExtensionRetriesThenBlocks(t *testing.T) {
 			t.Errorf("reason lacks %q: %s", part, got[0].Result.Reason)
 		}
 	}
-	if n := len(e.asked()); n != 6 { // one, then every 10 ms for 50 ms
+	if n := len(e.asked()); n != 6 { // one, then every 5 s for 25 s
 		t.Errorf("asked %d times", n)
 	}
 }
