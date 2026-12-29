@@ -39,7 +39,7 @@ go install github.com/Jaed69/agent-peace@latest
 
 `install` needs no root. It copies the program to `~/.local/bin/agent-peace` and adds the extension to your
 agent. It turns nothing on. New pi sessions load it; open ones after a restart. `install --dry-run` shows the
-changes without making them.
+changes without making them. If your shell does not find `agent-peace`, add `~/.local/bin` to your `PATH`.
 
 ## Turn it on
 

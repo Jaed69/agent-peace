@@ -7,13 +7,13 @@ used.
 ```json
 {
   "max_agents": 8,
-  "extra_heavy_patterns": ["make (test|build)"]
+  "extra_heavy_patterns": ["make test", "make build"]
 }
 ```
 
 | Key | Default | Meaning |
 |---|---|---|
-| `max_agents` | 8 | Most subagents on the machine. `on --all` also writes it as `max_concurrency`. |
+| `max_agents` | 8 | Most subagents on the machine. `on --all` also writes it as `max_concurrency`: run it again after changing this. |
 | `reserve_mb` | from the machine | Memory left for the system. |
 | `heavy_slots` | from the machine | Fixed number of heavy commands at once, instead of judging by cost. |
 | `extra_heavy_patterns` | none | More heavy commands, as Go regular expressions matched at the start of a command. |
