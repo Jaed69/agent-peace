@@ -341,6 +341,23 @@ func TestHistoryIsPerLabelAndProject(t *testing.T) {
 	}
 }
 
+// A known job can start after the others were measured, outside the lock, and before
+// the decision. Checked on the function because the moment lasts 0.1 s.
+func TestJobMissingFromTheMeasurementCounts(t *testing.T) {
+	old, late := processID{10, 100}, processID{20, 100100}
+	history := []pastRun{{Label: "cargo build", Project: "p", MemoryMB: 5000, Cores: 5}}
+	l := &ledger{Watch: []watched{{Project: "p", Label: "cargo build", processID: late}}}
+	running := []labelled{{job: old, label: "npm test"}, {job: late, label: "cargo build"}}
+	load := heavyLoadOf(l, history, running, []jobUse{{job: old, MemoryMB: 300, Cores: 1}}, 1002)
+	cores := 0.0
+	for _, u := range load.use {
+		cores += u.Cores
+	}
+	if load.coming != 6000 || cores != 7 {
+		t.Errorf("coming %d MB, %v cores: %+v", load.coming, cores, load)
+	}
+}
+
 // A job that has just started counts as what it took before.
 func TestYoungKnownJobNeedsNoWait(t *testing.T) {
 	s := newSandbox(t)

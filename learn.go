@@ -300,7 +300,12 @@ func heavyLoadOf(l *ledger, history []pastRun, running []labelled, use []jobUse,
 			if e, ok := young[u.job]; ok {
 				load.coming += max(0, e.memoryMB-u.MemoryMB)
 				load.use[i].MemoryMB, load.use[i].Cores = max(u.MemoryMB, e.memoryMB), max(u.Cores, e.cores)
+				delete(young, u.job)
 			}
+		}
+		for job, e := range young { // started after the measurement: all of it is still to come
+			load.coming += e.memoryMB
+			load.use = append(load.use, jobUse{MemoryMB: e.memoryMB, Cores: e.cores, job: job})
 		}
 	}
 	return load
