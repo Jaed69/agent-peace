@@ -290,10 +290,13 @@ func install(dryRun bool, out, errOut io.Writer) int {
 	if withPi {
 		files = append(files, put(p.extension(p.agentHome), extension.Source, 0o644)...)
 	}
-	files = append(files, skillSteps(out)...)
+	guide := skillSteps(out)
 	// The record goes first and alone: without it nothing could be restored. The
 	// settings only change once the files that need them are there.
 	code := runSteps(append([][]step{keep, files}, change...), dryRun, "agent-peace install", out, errOut)
+	if code == 0 {
+		writeSkill(guide, dryRun, out, errOut)
+	}
 	if code == 0 && !dryRun {
 		sayInstalled(out, p, withPi, on)
 	}

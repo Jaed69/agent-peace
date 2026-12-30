@@ -36,7 +36,7 @@ func TestInstallTeachesTheAgents(t *testing.T) {
 		t.Errorf("a second time there is nothing to do: %s", r.out)
 	}
 	it.ok("uninstall")
-	if it.snapshot() != before || it.exists(filepath.Dir(skillFile)) || it.exists(skillLink) {
+	if it.snapshot() != before || it.exists(filepath.Dir(skillFile)) {
 		t.Errorf("left behind:\n%s", it.snapshot())
 	}
 }
@@ -62,8 +62,15 @@ func TestInstallWithSharedSkillFolders(t *testing.T) {
 		t.Errorf("%+v", r)
 	}
 	it.ok("uninstall")
-	if it.exists(filepath.Dir(skillFile)) || !it.exists(".claude/skills") {
-		t.Error(it.snapshot())
+	if _, err := os.Stat(filepath.Join(it.home, ".claude/skills")); err != nil || it.exists(filepath.Dir(skillFile)) {
+		t.Errorf("%v\n%s", err, it.snapshot())
+	}
+	// The same with a link to a folder that is not there yet.
+	if err := os.RemoveAll(filepath.Join(it.home, ".agents")); err != nil {
+		t.Fatal(err)
+	}
+	if r := it.ok("install"); r.errOut != "" || !it.exists(skillFile) {
+		t.Errorf("%+v", r)
 	}
 }
 
@@ -115,5 +122,51 @@ func TestUninstallKeepsTheUsersLinks(t *testing.T) {
 		if it.read(filepath.Join(it.home, link, "other/SKILL.md")) != "other\n" {
 			t.Errorf("%s: the link is gone", link)
 		}
+	}
+}
+
+func TestInstallShowsNoForeignSkillToClaude(t *testing.T) {
+	it := newInstallTest(t)
+	it.mkdir(".claude")
+	it.writeFile(filepath.Join(it.home, skillFile), "mine\n", 0o644)
+	it.ok("install")
+	if it.exists(skillLink) {
+		t.Error(it.snapshot())
+	}
+}
+
+// The guide is a help: not being able to write it stops nothing.
+func TestInstallGoesOnWithoutTheGuide(t *testing.T) {
+	if os.Getuid() == 0 {
+		t.Skip("root writes everywhere")
+	}
+	it := newInstallTest(t)
+	it.mkdir(".agents")
+	if err := os.Chmod(filepath.Join(it.home, ".agents"), 0o500); err != nil {
+		t.Fatal(err)
+	}
+	r := it.ok("install")
+	contains(t, r.errOut, "the guide for agents is not complete")
+	if !it.exists(".local/bin/agent-peace") {
+		t.Errorf("%+v", r)
+	}
+}
+
+// A relative link that another installer made, while Claude Code is told to use another folder.
+func TestUninstallFindsTheOtherLinks(t *testing.T) {
+	it := newInstallTest(t)
+	it.mkdir(".claude/skills")
+	it.ok("install")
+	link := filepath.Join(it.home, skillLink)
+	if err := os.Remove(link); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink("../../.agents/skills/agent-peace", link); err != nil {
+		t.Fatal(err)
+	}
+	it.env["CLAUDE_CONFIG_DIR"] = filepath.Join(it.home, "elsewhere")
+	it.ok("uninstall")
+	if it.exists(skillLink) || it.exists(skillFile) {
+		t.Error(it.snapshot())
 	}
 }

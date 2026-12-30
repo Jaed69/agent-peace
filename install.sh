@@ -14,9 +14,9 @@ fail() {
 
 fetch() { # url file
 	if command -v curl >/dev/null 2>&1; then
-		curl -fsSL --retry 2 -o "$2" "$1"
+		curl -fsSL --retry 2 --connect-timeout 20 --speed-limit 1000 --speed-time 30 -o "$2" "$1"
 	elif command -v wget >/dev/null 2>&1; then
-		wget -q -O "$2" "$1"
+		wget -q -T 30 -O "$2" "$1"
 	else
 		fail "curl or wget is needed"
 	fi
@@ -50,6 +50,8 @@ main() {
 	(cd "$folder" && grep " $name\$" checksums.txt | sha256sum -c - >/dev/null 2>&1) ||
 		fail "the download does not match its checksum; nothing was installed"
 	chmod 755 "$folder/$name"
+	"$folder/$name" --version >/dev/null 2>&1 ||
+		fail "programs cannot run from $folder; try again with another folder: TMPDIR=\$HOME sh"
 	"$folder/$name" install "$@"
 }
 
