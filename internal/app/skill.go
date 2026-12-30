@@ -25,7 +25,7 @@ func isSkill(data []byte) bool { return bytes.Contains(data, []byte(skillMarker)
 func skillPlaces() (dir string, links []string) {
 	home, _ := os.UserHomeDir()
 	links = []string{filepath.Join(home, ".claude/skills/agent-peace")}
-	if other := os.Getenv("CLAUDE_CONFIG_DIR"); other != "" {
+	if other := os.Getenv("CLAUDE_CONFIG_DIR"); other != "" && !sameFolder(other, filepath.Join(home, ".claude")) {
 		links = append([]string{filepath.Join(other, "skills/agent-peace")}, links...)
 	}
 	return filepath.Join(home, ".agents/skills/agent-peace"), links
@@ -53,7 +53,9 @@ func skillSteps(out io.Writer) (steps []step) {
 		return steps
 	}
 	if _, err := os.Lstat(link); !errors.Is(err, fs.ErrNotExist) {
-		fmt.Fprintf(out, "%s was left as it is: agent-peace did not write it.\n", link)
+		if target, err := os.Readlink(link); err != nil || target != dir { // ours works again with the guide
+			fmt.Fprintf(out, "%s was left as it is: agent-peace did not write it.\n", link)
+		}
 		return steps
 	}
 	return append(steps, step{"link " + link + " to " + dir, func() error {
@@ -82,6 +84,9 @@ func skillRemoval() (steps []step) {
 	file := filepath.Join(dir, "SKILL.md")
 	guide := ours(file, isSkill)
 	for _, link := range links {
+		if sameFolder(filepath.Dir(link), filepath.Dir(dir)) {
+			continue // it is the guide itself
+		}
 		target, err := os.Readlink(link)
 		if err == nil && (target == dir || guide && sameFolder(link, dir)) {
 			steps = append(steps, remove(link))

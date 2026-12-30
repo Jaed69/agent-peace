@@ -170,3 +170,21 @@ func TestUninstallFindsTheOtherLinks(t *testing.T) {
 		t.Error(it.snapshot())
 	}
 }
+
+// Claude Code may be told to use its usual folder; and our own link may point to
+// a guide that is gone.
+func TestSkillInTheUsualFolderByName(t *testing.T) {
+	it := newInstallTest(t)
+	it.mkdir(".claude")
+	it.env["CLAUDE_CONFIG_DIR"] = filepath.Join(it.home, ".claude")
+	it.ok("install")
+	if err := os.RemoveAll(filepath.Join(it.home, ".agents")); err != nil {
+		t.Fatal(err)
+	}
+	if r := it.ok("install"); strings.Contains(r.out, "left as it is") || !it.exists(skillLink+"/SKILL.md") {
+		t.Errorf("%+v", r)
+	}
+	if r := it.ok("uninstall"); r.errOut != "" || it.exists(skillLink) || it.exists(skillFile) {
+		t.Errorf("%+v", r)
+	}
+}
