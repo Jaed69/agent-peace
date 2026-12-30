@@ -99,3 +99,21 @@ func TestInstallWithoutPi(t *testing.T) {
 		t.Error(it.snapshot())
 	}
 }
+
+// The user's own links to folders full of other skills must survive uninstall.
+func TestUninstallKeepsTheUsersLinks(t *testing.T) {
+	for _, link := range []string{".claude/skills", ".agents/skills", ".agents"} {
+		it := newInstallTest(t)
+		it.mkdir(".claude")
+		it.mkdir(filepath.Dir(link))
+		it.writeFile(filepath.Join(it.home, "dotfiles/other/SKILL.md"), "other\n", 0o644)
+		if err := os.Symlink(filepath.Join(it.home, "dotfiles"), filepath.Join(it.home, link)); err != nil {
+			t.Fatal(err)
+		}
+		it.ok("install")
+		it.ok("uninstall")
+		if it.read(filepath.Join(it.home, link, "other/SKILL.md")) != "other\n" {
+			t.Errorf("%s: the link is gone", link)
+		}
+	}
+}

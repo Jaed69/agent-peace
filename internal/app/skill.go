@@ -11,6 +11,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"syscall"
 
 	"github.com/Jaed69/agent-peace/skills"
 )
@@ -71,7 +72,7 @@ func skillRemoval() (steps []step) {
 	if target, err := os.Readlink(link); err == nil && target == dir {
 		steps = append(steps, step{"remove " + link, func() error {
 			err := os.Remove(link)
-			_ = os.Remove(filepath.Dir(link)) // only if empty
+			_ = syscall.Rmdir(filepath.Dir(link)) // only an empty folder, never a link
 			return err
 		}})
 	}
@@ -79,7 +80,7 @@ func skillRemoval() (steps []step) {
 		steps = append(steps, step{"remove " + file, func() error {
 			err := os.Remove(file)
 			for _, folder := range []string{dir, filepath.Dir(dir), filepath.Dir(filepath.Dir(dir))} {
-				if os.Remove(folder) != nil { // only if empty
+				if syscall.Rmdir(folder) != nil { // only an empty folder, never a link
 					break
 				}
 			}
