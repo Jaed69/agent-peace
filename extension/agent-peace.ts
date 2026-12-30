@@ -311,12 +311,12 @@ export default function (pi: any) {
 
 	// /agent-peace does the same as the command, for the chat it is typed in.
 	pi.registerCommand?.("agent-peace", {
-		description: "agent-peace: status, on or off [--project|--all], learned, report",
+		description: "agent-peace: status, on or off [--project|--all], learned, report, choose, checkup",
 		handler: async (args: string, ctx: any) => {
 			const words = String(args ?? "").trim().split(/\s+/).filter(Boolean);
 			const verb = words[0] ?? "status";
-			if (!["status", "on", "off", "learned", "report", "help"].includes(verb)) {
-				ctx.ui?.notify(`agent-peace: wrong usage: "${verb}". Use: /agent-peace [status|on|off|learned|report|help]`, "error");
+			if (!["status", "on", "off", "learned", "report", "choose", "checkup", "help"].includes(verb)) {
+				ctx.ui?.notify(`agent-peace: wrong usage: "${verb}". Use: /agent-peace [status|on|off|learned|report|choose|checkup|help]`, "error");
 				return;
 			}
 			const who = ["status", "on", "off"].includes(verb) ? ["--chat", String(process.pid)] : [];

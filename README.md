@@ -81,6 +81,25 @@ around it.
 
 The rules and numbers are in [how it works](docs/how-it-works.md).
 
+## Evaluate tools
+
+agent-peace also helps you decide what to build and what to stop using. These commands run only when you call
+them, whether it is on or off, and change nothing.
+
+| Command | What for |
+|---|---|
+| `agent-peace choose "resize images"` | Before building or installing: what this machine has, what already exists here, what was measured, earlier decisions, and the questions to answer first |
+| `agent-peace measure -- npm run build` | Time, CPU, memory and disk of one command, against the last time |
+| `agent-peace compare "node job.js" "bun job.js"` | The same task with several tools: 5 runs of each, in turns |
+| `agent-peace checkup` | What this chat wastes: repeated MCP servers, processes that never rest. `--all` for the whole machine and its containers, `--time` for where the agents' time went |
+
+`compare` works for anything you can type: a language, a bundler, a container against the same program without
+one. For a server or anything else that stays on, add `--seconds 20` to see what it takes at rest. `measure` and
+`compare` really run your commands, `compare` several times: do not give them one that publishes or deletes.
+
+[How to choose](docs/choosing.md) has the method and what was measured on one laptop: languages, Node or Bun,
+Vite or Bun, with Docker or without.
+
 ## What it never does
 
 - It never kills or pauses your processes. It decides only whether something new may start. (With `--all`,

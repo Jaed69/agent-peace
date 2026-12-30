@@ -64,6 +64,4 @@ and held a turn, from `bash` and from `monitor`. The service took 6.4 MB just af
 
 Not built yet:
 
-- measuring and comparing tools, by command;
-- a review of one chat's resource use, by command;
-- support for more agent programs.
+- turns for the subagents and heavy commands of other agent programs (`checkup` already recognises them).

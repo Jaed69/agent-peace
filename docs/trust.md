@@ -14,6 +14,7 @@ company has audited it.
 | While it is on | `~/.local/state/agent-peace/counts.json` and `failures.json`: how many calls of agents went through, waited or were refused (by a fixed code), how long they took and how often the tool failed. Numbers and days only, under 5 KB, readable only by you |
 | `report` | `~/agent-peace-report.txt`, readable only by you. It replaces only an earlier report. |
 | While on `--all` | `~/.local/state/agent-peace/history.jsonl`: what heavy commands took, at most 500 lines, readable only by you |
+| `measure`, `compare` | `~/.local/state/agent-peace/measures.json`: the program and subcommand (or the name you give), numbers, and fingerprints of the folder and of the command. At most 200 lines, readable only by you |
 | Docker script (`sudo`) | `/etc/docker/daemon.json` (with a backup) and `/etc/systemd/system/agent_peace_docker.slice` |
 
 `install` also removes what an earlier version of this tool, under its first name, left behind, after giving
@@ -25,6 +26,17 @@ back what that version had changed.
 CPU, temperature, battery), its own files, `subagents.json` and, for `report`, `/etc/os-release`. It never opens credential files such as
 `auth.json`. Command lines are read to recognise heavy jobs and are not stored: the history keeps the program
 and subcommand (for example `cargo build`) and a fingerprint of the folder.
+
+The commands that evaluate tools read more, only when you call them:
+
+- `choose`: the versions of some known programs, the names of the commands in your `PATH`, the name and
+  description of your skills, and your notes in `~/.config/agent-peace/decisions/`, which it never writes.
+- `checkup`: the memory and CPU of processes; with `--all`, also `docker ps`, `docker inspect` (name, memory limit,
+  health check and start time) and `docker system df`. It shows names and numbers, never arguments.
+- `checkup --time`: the session logs of your agent, for times, tool names and the kind of each command. It shows
+  totals and program names, never messages or commands, and keeps nothing.
+
+`measure` and `compare` run the commands you give them, as you, with nothing held back.
 
 ## Network
 
@@ -44,8 +56,8 @@ is up to you.
 ## Removing it
 
 `agent-peace uninstall` turns everything off, gives back `max_concurrency` (unless you changed it since) and
-the unit's limits, and removes the service, the extension, the program, the switch, the history and the counts. If a step
+the unit's limits, and removes the service, the extension, the program, the switch, the history, the counts and the measures. If a step
 fails, the program and its record stay so that you can run it again.
 
-It leaves your `~/.config/agent-peace/config.json`, any report you made, the temporary files in the runtime folder, and the copy that
+It leaves your `~/.config/agent-peace/` (settings and decisions), any report you made, the temporary files in the runtime folder, and the copy that
 `go install` put in Go's bin folder. It does not undo the Docker script: run it with `--remove`.

@@ -84,6 +84,26 @@ around it.
 
 Las reglas y los números están en [cómo funciona](docs/how-it-works.md) (en inglés).
 
+## Evaluar herramientas
+
+agent-peace también ayuda a decidir con qué construir algo y qué dejar de usar. Estos comandos corren solo
+cuando los llamas, esté encendido o apagado, y no cambian nada.
+
+| Comando | Para qué |
+|---|---|
+| `agent-peace choose "achicar imágenes"` | Antes de programar o instalar: qué tiene esta máquina, qué existe ya aquí, qué se midió, qué se decidió antes y las preguntas que responder primero |
+| `agent-peace measure -- npm run build` | Tiempo, CPU, memoria y disco de un comando, comparado con la última vez |
+| `agent-peace compare "node job.js" "bun job.js"` | La misma tarea con varias herramientas: 5 corridas de cada una, por turnos |
+| `agent-peace checkup` | Qué desperdicia este chat: servidores MCP repetidos, procesos que no descansan. `--all` mira toda la máquina y sus contenedores; `--time`, en qué se fue el tiempo de los agentes |
+
+`compare` sirve para todo lo que puedas escribir: un lenguaje, un empaquetador, un contenedor contra el mismo
+programa sin él. Para un servidor o algo que se queda abierto, agrega `--seconds 20` y verás lo que gasta en
+reposo. `measure` y `compare` ejecutan de verdad tus comandos, y `compare` varias veces: no les des uno que
+publique o borre.
+
+[Cómo elegir](docs/choosing.md) (en inglés) tiene el método y lo medido en una laptop: lenguajes, Node o Bun,
+Vite o Bun, con Docker o sin él.
+
 ## Lo que nunca hace
 
 - Nunca mata ni pausa tus procesos. Solo decide si algo nuevo puede empezar. (Con `--all`, el techo de memoria
