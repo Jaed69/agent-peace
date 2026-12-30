@@ -32,6 +32,9 @@ counted and `report` showed it. Waits, refusals and failures in the report are c
 25-second `npm test` was measured and learned. The service stayed under 10.5 MB. Not checked yet: `off --all` with 0.2.0,
 and days of use.
 
+With version 0.3.0, installed over 0.2.0 with everything on, which stayed on: in a new chat `go test .` was counted
+and held a turn, from `bash` and from `monitor`. The service took 6.4 MB just after starting.
+
 ## Checked only in tests
 
 - the disk-swap brake;
