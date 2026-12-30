@@ -7,15 +7,6 @@ import (
 	"testing"
 )
 
-func contains(t *testing.T, text string, wanted ...string) {
-	t.Helper()
-	for _, want := range wanted {
-		if !strings.Contains(text, want) {
-			t.Errorf("missing %q in:\n%s", want, text)
-		}
-	}
-}
-
 func TestChooseShowsTheFactsAndTheQuestions(t *testing.T) {
 	s := newSandbox(t)
 	s.idle(laptopKB, 16)
