@@ -301,6 +301,10 @@ var (
 	testService = []string{"pruebas", "test", "tests"}
 )
 
+// nodeValues are the options of node that take a value.
+const nodeValues = "-r --require --import --loader -C --conditions --test-name-pattern --test-skip-pattern --test-reporter " +
+	"--test-reporter-destination --test-concurrency --test-timeout --test-shard"
+
 func oneOf(word, list string) bool { return slices.Contains(strings.Fields(list), word) }
 
 // skipOptions drops leading options, with the value of those that take one.
@@ -376,8 +380,7 @@ func normalise(words []string) []string {
 		case pythonName.MatchString(name):
 			words = pythonTarget(args)
 		case name == "node" || name == "nodejs":
-			words = skipOptions(args, "-r --require --import --loader -C --conditions --test-name-pattern "+
-				"--test-skip-pattern --test-reporter --test-reporter-destination")
+			words = skipOptions(args, nodeValues)
 			options := args[:len(args)-len(words)]
 			if slices.ContainsFunc(options, func(a string) bool { return oneOf(a, "-e -p --eval --print") }) {
 				return nil
@@ -523,14 +526,14 @@ func isHeavyProgram(name string, args []string, extra []*regexp.Regexp, followSh
 		if len(args) > 0 && strings.HasPrefix(args[0], "+") {
 			args = args[1:]
 		}
-		return oneOf(first("--config -Z --color --manifest-path"), "build test b t check c clippy bench install nextest")
+		return !slices.Contains(args, "--list") && oneOf(first("--config -Z --color --manifest-path"), "build test b t check c clippy bench install nextest")
 	case "go":
 		rest := skipOptions(args, "-C")
 		return len(rest) > 0 && rest[0] == "test" && heavyGoTest(rest[1:])
 	case "vitest", "jest":
 		return heavyScriptTests(args)
 	case "node": // only `node --test` gets here
-		files := skipOptions(args, "-r --require --import --loader -C --conditions --test-reporter --test-reporter-destination")
+		files := skipOptions(args, nodeValues)
 		return !slices.ContainsFunc(args, func(a string) bool { return strings.HasPrefix(a, "--test-name-pattern") }) &&
 			(len(files) != 1 || strings.Contains(files[0], "*"))
 	case "next", "vite", "nuxt", "astro":
@@ -609,7 +612,7 @@ func heavyGoTest(args []string) bool {
 func heavyScriptTests(args []string) bool {
 	for _, arg := range args {
 		name, _, _ := strings.Cut(arg, "=")
-		if oneOf(name, "-t --testNamePattern --listTests --findRelatedTests --version -v -h --showConfig --init") {
+		if oneOf(name, "-t --testNamePattern --listTests --findRelatedTests --testPathPattern --testPathPatterns --onlyChanged -o --changed --version -v -h --showConfig --init") {
 			return false
 		}
 	}
@@ -650,7 +653,8 @@ func heavyFfmpeg(args []string) bool {
 		return false
 	}
 	for i, arg := range args[:len(args)-1] {
-		if arg == "-vn" || arg == "-c" && args[i+1] == "copy" || oneOf(arg, "-frames:v -vframes") && args[i+1] == "1" {
+		if arg == "-vn" || arg == "-c" && args[i+1] == "copy" || oneOf(arg, "-codec -c:v -codec:v -vcodec") && args[i+1] == "copy" ||
+			oneOf(arg, "-frames:v -vframes") && args[i+1] == "1" {
 			return false
 		}
 	}
