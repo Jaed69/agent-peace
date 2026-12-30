@@ -101,6 +101,7 @@ func TestWhatEndingACallReleases(t *testing.T) {
 		{"bash blocked by another extension", heavy("a", "bash"), act{"end": "a", "isError": true}, true},
 		{"background job started", heavy("a", "bash_background"), act{"end": "a"}, false},
 		{"background job blocked or aborted", heavy("a", "bash_background"), act{"end": "a", "isError": true}, true},
+		{"monitor started", heavy("a", "monitor"), act{"end": "a"}, false},
 		{"subagent launched", agent("a"), act{"end": "a"}, false},
 		{"subagent refused by the runner", agent("a"), act{"end": "a", "isError": true}, true},
 		{"another call ends", heavy("a", "bash"), act{"end": "zzz"}, false},

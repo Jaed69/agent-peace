@@ -239,7 +239,7 @@ func jobName(argv []string) string {
 	}
 	name, found := words[0], 0
 	for _, word := range words[1:] {
-		if found < 2 && oneOf(word, "build test run compose exec up bake buildx package install verify") {
+		if found < 2 && oneOf(word, "build test run compose exec up bake buildx package install verify check clippy") {
 			name, found = name+" "+word, found+1
 		}
 	}

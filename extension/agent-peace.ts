@@ -86,7 +86,7 @@ function isOn(chat: string[], folder?: string): boolean {
 
 // A cheap superset of what `agent-peace heavy` calls heavy, so ordinary commands start no process.
 const MAY_BE_HEAVY =
-	/py\.?test|\bdocker\b[\s\S]*\b(build|run|exec|up|bake)\b|\bcargo\b[\s\S]*\b(build|test|b|t)\b|\bgo\b[\s\S]*\btest\b|\b(npm|pnpm|yarn|bun)\b[\s\S]*\b(build|test)\b|\bplaywright\b[\s\S]*\btest\b|\bmvnw?\b|\bgradlew?\b/;
+	/py\.?test|\bdocker\b[\s\S]*\b(build|run|exec|up|bake)\b|\bcargo\b[\s\S]*\b(build|test|b|t|check|c|clippy|bench|install|nextest)\b|\bgo\b[\s\S]*\btest\b|\b(npm|pnpm|yarn|bun)\b[\s\S]*\b(build|test)\b|\bplaywright\b[\s\S]*\btest\b|\bmvnw?\b|\bgradlew?\b|\bvitest\b|\bjest\b|--test\b|\b(next|vite|nuxt|astro)\b[\s\S]*\bbuild\b|\bg?make\b|\bffmpeg\b|\bwhisperx?\b/;
 // Only the start of a command is looked at, so that a huge one cannot stall the session.
 const PREFILTER_CHARS = 16 * 1024;
 
@@ -231,7 +231,7 @@ export default function (pi: any) {
 
 	const gate = async (event: any, ctx: any) => {
 		const tool = String(event.toolName).toLowerCase();
-		const shell = tool === "bash" || tool === "bash_background";
+		const shell = tool === "bash" || tool === "bash_background" || tool === "monitor";
 		if (!shell && tool !== "subagent_run" && tool !== "subagent_continue") return;
 		if (!isOn(chat, ctx?.cwd)) return;
 

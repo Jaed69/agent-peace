@@ -7,7 +7,7 @@ used.
 ```json
 {
   "max_agents": 8,
-  "extra_heavy_patterns": ["make test", "make build"]
+  "extra_heavy_patterns": ["make e2e", "terraform apply"]
 }
 ```
 

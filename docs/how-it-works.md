@@ -64,14 +64,19 @@ A job stops counting after 30 minutes, or after 5 if it does not end by itself (
 - `docker build`, `docker buildx build|bake`, `docker compose build`, `docker compose up --build`,
   `docker compose run` of a `test`, `tests` or `pruebas` service
 - a heavy command inside `docker run` or `docker exec`
-- `cargo build|test`, `go test ./...`
-- `npm`, `pnpm`, `yarn`, `bun` `build`, `test` or `test:*`
+- `cargo build|test|check|clippy|bench|install|nextest`
+- `go test` over several packages (`./...`, `./internal/...`), over the folder itself, or with `-race`; not with
+  `-run`, unless it covers several packages
+- `npm`, `pnpm`, `yarn`, `bun` `build`, `test`, `build:*` or `test:*`
+- `vitest`, `jest` and `node --test` over the whole suite, `vite|next|nuxt|astro build`
+- `make`, alone or with the target `all`, `build`, `test`, `tests`, `check` or `ci`
+- `ffmpeg` when it encodes video, `whisper` and `whisperx`
 - `playwright test`, Maven builds, Gradle `build`, `test`, `check`, `assemble*`, `bundle*`
 - your own `extra_heavy_patterns`
 
-Wrappers such as `env`, `timeout`, `sudo`, `npx` or `uv run` are seen through. Text that only mentions a
-command (`echo`, `grep`, a commit message, a comment, a heredoc) does not count. Script files and `make` are not
-looked into.
+The tools `bash`, `bash_background` and `monitor` are checked. Wrappers such as `env`, `timeout`, `sudo`, `npx` or `uv run` are seen through. Text that only mentions a
+command (`echo`, `grep`, a commit message, a comment, a heredoc) does not count. Script files are not looked into,
+and `make` is judged by the name of its target.
 
 ## Approvals and waiting
 
@@ -86,7 +91,8 @@ The extension gives each question 3 seconds. If the program is missing, fails or
 
 **Memory ceiling.** The user service `agent-peace.service` sets `MemoryHigh` on the unit your agents run in
 (`agent_unit`) to the RAM minus the reserve, what zram holds in RAM and what the system services and the Docker
-slice use, kept between 40 % and 85 % of the RAM. It applies changes over 5 % only, sets `CPUWeight=60`, never
+slice use, kept between 40 % and 85 % of the RAM. The reserve grows when the desktop itself (your session without
+that unit) takes more: it is at least that plus 1 GB, unless you set `reserve_mb`. It applies changes over 5 % only, sets `CPUWeight=60`, never
 sets `MemoryMax`, and gives back what the unit had when it stops. It sleeps until the kernel reports memory
 pressure, or 30 seconds (10 without pressure information). If the unit does not exist it does nothing.
 

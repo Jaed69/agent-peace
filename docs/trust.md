@@ -38,7 +38,7 @@ is up to you.
 - **The memory ceiling slows your agents** (`--all` only). `MemoryHigh` makes them swap instead of growing.
   `agent-peace off --all` gives back what the unit had.
 - **It may not protect you.** It fails open: if something in it breaks, calls go through unchecked. Commands it
-  does not recognise, and pi's `monitor` tool, are not checked at all.
+  does not recognise are not checked at all.
 - **A change in pi** (tool names, extension API or process names) can make it stop holding anything.
 
 ## Removing it

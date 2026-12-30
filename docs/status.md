@@ -1,6 +1,6 @@
 # Status
 
-Version 0.2.0, 2026-12-29.
+Version 0.3.0, 2026-12-29.
 
 ## Checked on a real laptop
 
@@ -47,9 +47,8 @@ and days of use.
 ## Known limits
 
 - Linux with systemd and cgroup v2 only; pi and Gentle Shell only.
-- pi's `monitor` tool also runs commands, and they are not checked.
-- Only the [listed commands](how-it-works.md#what-counts-as-heavy) are heavy. Script files and `make` are not
-  looked into.
+- Only the [listed commands](how-it-works.md#what-counts-as-heavy) are heavy. Script files are not looked
+  into.
 - The project scope follows the folder the call comes from: `cd elsewhere && cargo build` still counts for the
   chat's folder, and a subagent working outside the folder (a worktree elsewhere) is not held.
 - Memory ceiling, CPU weight and learning exist only with `on --all`. Without the service, the disk-swap brake

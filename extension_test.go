@@ -190,6 +190,11 @@ func TestExtensionPrefilter(t *testing.T) {
 	if calls := e.asked(); len(calls) != 0 {
 		t.Errorf("spawned for light commands: %q", calls)
 	}
+	e.play(toolCall("m", "monitor", "npm test"), toolCall("n", "monitor", "tail -f app.log"))
+	if calls := e.asked(); len(calls) == 0 || !strings.Contains(e.read(e.stdin), "npm test") || strings.Contains(e.read(e.stdin), "tail") {
+		t.Errorf("a monitor runs commands too: %q", calls)
+	}
+	e = newExtensionTest(t, yes)
 	// The prefilter must never hide a command that the matcher calls heavy.
 	steps := []act{}
 	for _, command := range heavyCommands {

@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.3.0 (2026-12-29)
+
+- Many more heavy commands are recognised: `go test` of the folder itself, of `./pkg/...` or with `-race`,
+  `cargo check|clippy|bench|install|nextest`, whole suites of `vitest`, `jest` and `node --test`,
+  `vite|next|nuxt|astro build`, `npm run build:*`, `make`, encoding with `ffmpeg`, `whisper`, and anything run
+  through `systemd-inhibit`. On two weeks of real commands of one user (3,892) it went from 258 to over 300, and
+  lost none.
+- pi's `monitor` tool is checked too.
+- The memory ceiling leaves room for a desktop that takes more than the reserve.
+- After updating, run `agent-peace install` again and restart the open chats.
+
 ## 0.2.0 (2026-12-29)
 
 - `agent-peace report` (and `/agent-peace report`) writes one text file to share: the machine, how many calls

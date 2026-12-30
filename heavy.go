@@ -263,33 +263,34 @@ type wrapper struct {
 }
 
 var wrappers = map[string]wrapper{
-	"env":         {values: "-u --unset -C --chdir"},
-	"timeout":     {values: "-s --signal -k --kill-after", positionals: 1},
-	"nice":        {values: "-n --adjustment"},
-	"ionice":      {values: "-c -n -p --class --classdata"},
-	"stdbuf":      {values: "-i -o -e"},
-	"sudo":        {values: "-u -g -C -h -p -r -t -U --user --group"},
-	"nohup":       {},
-	"setsid":      {},
-	"time":        {},
-	"command":     {},
-	"exec":        {},
-	"xvfb-run":    {values: "-n -s -e -f -p --server-num --server-args --error-file --auth-file"},
-	"chrt":        {positionals: 1},
-	"taskset":     {positionals: 1},
-	"flock":       {values: "-w --timeout -E", positionals: 1},
-	"systemd-run": {values: "-p --property -u --unit --slice -E --setenv --description --working-directory"},
-	"npx":         {values: "-p --package"},
-	"bunx":        {},
-	"uvx":         {values: "--with --with-editable --from --python -p --index --index-url"},
-	"uv":          {subcommands: "run", values: "--with --python -p --project --directory --extra --group --env-file"},
-	"poetry":      {subcommands: "run"},
-	"pipenv":      {subcommands: "run"},
-	"bundle":      {subcommands: "exec"},
-	"npm":         {subcommands: "exec"},
-	"pnpm":        {subcommands: "exec dlx", values: "-C --dir --filter -F"},
-	"yarn":        {subcommands: "exec dlx", values: "--cwd"},
-	"bun":         {subcommands: "x", values: "--cwd"},
+	"env":             {values: "-u --unset -C --chdir"},
+	"timeout":         {values: "-s --signal -k --kill-after", positionals: 1},
+	"nice":            {values: "-n --adjustment"},
+	"ionice":          {values: "-c -n -p --class --classdata"},
+	"stdbuf":          {values: "-i -o -e"},
+	"sudo":            {values: "-u -g -C -h -p -r -t -U --user --group"},
+	"nohup":           {},
+	"setsid":          {},
+	"time":            {},
+	"command":         {},
+	"exec":            {},
+	"xvfb-run":        {values: "-n -s -e -f -p --server-num --server-args --error-file --auth-file"},
+	"chrt":            {positionals: 1},
+	"taskset":         {positionals: 1},
+	"flock":           {values: "-w --timeout -E", positionals: 1},
+	"systemd-inhibit": {values: "--what --who --why --mode"},
+	"systemd-run":     {values: "-p --property -u --unit --slice -E --setenv --description --working-directory"},
+	"npx":             {values: "-p --package"},
+	"bunx":            {},
+	"uvx":             {values: "--with --with-editable --from --python -p --index --index-url"},
+	"uv":              {subcommands: "run", values: "--with --python -p --project --directory --extra --group --env-file"},
+	"poetry":          {subcommands: "run"},
+	"pipenv":          {subcommands: "run"},
+	"bundle":          {subcommands: "exec"},
+	"npm":             {subcommands: "exec"},
+	"pnpm":            {subcommands: "exec dlx", values: "-C --dir --filter -F"},
+	"yarn":            {subcommands: "exec dlx", values: "--cwd"},
+	"bun":             {subcommands: "x", values: "--cwd"},
 }
 
 var (
@@ -330,6 +331,8 @@ func programName(file string) string {
 		return "gradle"
 	case "mvnw":
 		return "mvn"
+	case "gmake":
+		return "make"
 	}
 	for _, suffix := range []string{".js", ".cjs", ".mjs", ".py"} {
 		name = strings.TrimSuffix(name, suffix)
@@ -373,9 +376,14 @@ func normalise(words []string) []string {
 		case pythonName.MatchString(name):
 			words = pythonTarget(args)
 		case name == "node" || name == "nodejs":
-			words = skipOptions(args, "-r --require --import --loader -C --conditions")
-			if slices.ContainsFunc(args[:len(args)-len(words)], func(a string) bool { return oneOf(a, "-e -p --eval --print") }) {
+			words = skipOptions(args, "-r --require --import --loader -C --conditions --test-name-pattern "+
+				"--test-skip-pattern --test-reporter --test-reporter-destination")
+			options := args[:len(args)-len(words)]
+			if slices.ContainsFunc(options, func(a string) bool { return oneOf(a, "-e -p --eval --print") }) {
 				return nil
+			}
+			if slices.Contains(options, "--test") {
+				return append([]string{"node"}, args...)
 			}
 		case name == "java":
 			words = javaTarget(args)
@@ -515,9 +523,24 @@ func isHeavyProgram(name string, args []string, extra []*regexp.Regexp, followSh
 		if len(args) > 0 && strings.HasPrefix(args[0], "+") {
 			args = args[1:]
 		}
-		return oneOf(first("--config -Z --color --manifest-path"), "build test b t")
+		return oneOf(first("--config -Z --color --manifest-path"), "build test b t check c clippy bench install nextest")
 	case "go":
-		return first("-C") == "test" && slices.Contains(args, "./...")
+		rest := skipOptions(args, "-C")
+		return len(rest) > 0 && rest[0] == "test" && heavyGoTest(rest[1:])
+	case "vitest", "jest":
+		return heavyScriptTests(args)
+	case "node": // only `node --test` gets here
+		files := skipOptions(args, "-r --require --import --loader -C --conditions --test-reporter --test-reporter-destination")
+		return !slices.ContainsFunc(args, func(a string) bool { return strings.HasPrefix(a, "--test-name-pattern") }) &&
+			(len(files) != 1 || strings.Contains(files[0], "*"))
+	case "next", "vite", "nuxt", "astro":
+		return first("") == "build"
+	case "make":
+		return heavyMake(args)
+	case "ffmpeg":
+		return heavyFfmpeg(args)
+	case "whisper", "whisperx":
+		return len(args) > 0
 	case "playwright":
 		return first("") == "test"
 	case "npm", "pnpm", "yarn", "bun":
@@ -530,10 +553,11 @@ func isHeavyProgram(name string, args []string, extra []*regexp.Regexp, followSh
 		if len(rest) > 0 && oneOf(rest[0], "run run-script") {
 			rest = skipOptions(rest[1:], values)
 		}
-		if len(rest) > 0 && rest[0] == "playwright" {
+		if len(rest) > 0 && oneOf(rest[0], "playwright vitest jest next vite nuxt astro") {
 			return classify(rest, extra, followShells, depth+1) != notHeavy
 		}
-		return len(rest) > 0 && (oneOf(rest[0], "build test") || strings.HasPrefix(rest[0], "test:"))
+		return len(rest) > 0 && (oneOf(rest[0], "build test") ||
+			strings.HasPrefix(rest[0], "test:") || strings.HasPrefix(rest[0], "build:"))
 	case "mvn":
 		return slices.ContainsFunc(positionals(args, "-f --file -pl --projects -P -s --settings -T --threads"),
 			func(goal string) bool {
@@ -555,6 +579,82 @@ func positionals(args []string, values string) []string {
 		found = append(found, args[0])
 	}
 	return found
+}
+
+// heavyGoTest: several packages (a pattern with ...), or all the tests of one, if it is the
+// folder itself (often the whole project) or they run with the race detector.
+func heavyGoTest(args []string) bool {
+	race, selected := false, false
+	var packages []string
+	for i := 0; i < len(args) && args[i] != "-args" && args[i] != "--args"; i++ {
+		if !strings.HasPrefix(args[i], "-") {
+			packages = append(packages, args[i])
+			continue
+		}
+		name, _, attached := strings.Cut(strings.TrimLeft(args[i], "-"), "=")
+		race = race || name == "race"
+		selected = selected || oneOf(name, "run list bench fuzz")
+		if !attached && oneOf(name, "run list bench fuzz skip count timeout p cpu parallel tags o exec vet mod modfile benchtime "+
+			"fuzztime shuffle coverprofile covermode coverpkg cpuprofile memprofile outputdir ldflags gcflags asmflags overlay") {
+			i++
+		}
+	}
+	if slices.ContainsFunc(packages, func(p string) bool { return strings.HasSuffix(p, "...") }) {
+		return true
+	}
+	return !selected && (race || len(packages) == 0 || slices.Contains(packages, "."))
+}
+
+// heavyScriptTests: the whole suite of vitest or jest, not some files or names.
+func heavyScriptTests(args []string) bool {
+	for _, arg := range args {
+		name, _, _ := strings.Cut(arg, "=")
+		if oneOf(name, "-t --testNamePattern --listTests --findRelatedTests --version -v -h --showConfig --init") {
+			return false
+		}
+	}
+	files := positionals(args, "-c --config -r --root --rootDir --dir --project --projects --selectProjects --reporter --reporters "+
+		"--outputFile --environment --env --pool --maxWorkers -w --minWorkers --mode --shard --testTimeout --exclude")
+	if len(files) > 0 && oneOf(files[0], "run watch dev bench") {
+		files = files[1:]
+	}
+	return len(files) == 0
+}
+
+// heavyMake: the default target, or one that by its name builds or tests everything.
+func heavyMake(args []string) bool {
+	var targets []string
+	for i := 0; i < len(args); i++ {
+		switch arg := args[i]; {
+		case oneOf(arg, "-n --just-print --dry-run --recon -q --question -t --touch -p --print-data-base -v --version -h"):
+			return false
+		case oneOf(arg, "-C --directory -f --file --makefile -I --include-dir -o --old-file -W --what-if"):
+			i++
+		case strings.HasPrefix(arg, "-"), assignment.MatchString(arg), isNumber(arg): // the 8 of -j 8
+		default:
+			targets = append(targets, arg)
+		}
+	}
+	return len(targets) == 0 || slices.ContainsFunc(targets, func(target string) bool {
+		return oneOf(target, "all build test tests check ci")
+	})
+}
+
+// heavyFfmpeg: it encodes video. Copying streams, audio alone, pictures or only looking is light.
+func heavyFfmpeg(args []string) bool {
+	input := slices.Index(args, "-i")
+	if input < 0 || input+2 >= len(args) { // nothing after the input: it only describes it
+		return false
+	}
+	if output := path.Ext(args[len(args)-1]); output != "" && oneOf(output, ".png .jpg .jpeg .webp .wav .mp3 .m4a .flac .ogg .opus") {
+		return false
+	}
+	for i, arg := range args[:len(args)-1] {
+		if arg == "-vn" || arg == "-c" && args[i+1] == "copy" || oneOf(arg, "-frames:v -vframes") && args[i+1] == "1" {
+			return false
+		}
+	}
+	return true
 }
 
 // heavyPytest: in parallel, or the whole suite (no path and no -k).
