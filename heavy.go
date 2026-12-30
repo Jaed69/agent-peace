@@ -437,7 +437,19 @@ func classify(words []string, extra []*regexp.Regexp, followShells bool, depth i
 		return notHeavy
 	}
 	name, args := words[0], words[1:]
-	if name == "agent-peace" || asksForHelp(name, args) {
+	// A typed `measure` or `compare` is as heavy as what it runs. A running one is
+	// not: its children are the jobs.
+	if name == "agent-peace" {
+		if followShells {
+			for _, inner := range evaluated(words) {
+				if kind := classify(inner, extra, true, depth+1); kind != notHeavy {
+					return kind
+				}
+			}
+		}
+		return notHeavy
+	}
+	if asksForHelp(name, args) {
 		return notHeavy
 	}
 	if slices.Contains(shellNames, name) || name == "eval" {
