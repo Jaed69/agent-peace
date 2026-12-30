@@ -147,6 +147,10 @@ func similar(need string) (commands, skills []string) {
 
 func decisionsPath() string { return filepath.Join(filepath.Dir(configPath()), "decisions") }
 
+// otherNames are how people call some of the candidates.
+var otherNames = map[string]string{"python": "python3", "rust": "rustc", "nodejs": "node", "golang": "go", "postgresql": "psql",
+	"sqlite": "sqlite3"}
+
 var versionPair = regexp.MustCompile(`([A-Za-z][A-Za-z0-9_-]*) v?(\d+(?:\.\d+)+)`)
 
 // decisions lists the records of earlier choices. A "Versions:" line tells what
@@ -163,7 +167,11 @@ func decisions(versions map[string]string) (lines []string) {
 		used, _, _ = strings.Cut(used, "\n")
 		var changed []string
 		for _, pair := range versionPair.FindAllStringSubmatch(used, -1) {
-			if now := versions[pair[1]]; now != "" && now != pair[2] {
+			name := strings.ToLower(pair[1])
+			if known := otherNames[name]; known != "" {
+				name = known
+			}
+			if now := versions[name]; now != "" && now != pair[2] {
 				changed = append(changed, fmt.Sprintf("%s %s → %s", pair[1], pair[2], now))
 			}
 		}

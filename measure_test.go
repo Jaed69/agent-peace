@@ -254,6 +254,19 @@ sleep 0.3
 		t.Error(r.out)
 	}
 	contains(t, s.cli("measure", "--", "docker", "stay").out, "still running")
+
+	if err := os.Rename(filepath.Join(slice, "docker-new.scope"), filepath.Join(s.tmp, "kept")); err != nil {
+		t.Fatal(err)
+	}
+	r = s.cli("compare", "--runs", "1", "sleep 0.01", "docker run")
+	contains(t, r.out, "Containers were sampled", "Memory: not compared")
+
+	// One left by a run that worked is told also when the next run fails.
+	r = s.cli("measure", "--runs", "2", "--", "sh", "-c", "docker stay; [ ! -e '"+s.tmp+"/ran' ] && touch '"+s.tmp+"/ran'")
+	if r.code != 1 {
+		t.Errorf("%+v", r)
+	}
+	contains(t, r.errOut, "failed (exit 1)", "still running")
 }
 
 func TestCompare(t *testing.T) {
@@ -370,4 +383,27 @@ func TestMeasureDoesNotInventTheMemoryOfAShortProgram(t *testing.T) {
 	if m := s.measure("--runs", "3", "--", "sleep", "0.012"); !m.MemoryBelow {
 		t.Errorf("%+v", m.measured)
 	}
+}
+
+// Whoever kills agent-peace must not leave the measured program running for ever.
+func TestMeasuredProgramEndsIfWeAreKilled(t *testing.T) {
+	s := newSandbox(t)
+	s.idle(laptopKB, 16)
+	file := filepath.Join(s.tmp, "pid")
+	cmd := s.command("", "measure", "--seconds", "60", "--", "sh", "-c", "echo $$ >'"+file+"'; exec sleep 60")
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	wait := func(what string, done func() bool) {
+		t.Helper()
+		for deadline := time.Now().Add(10 * time.Second); !done(); time.Sleep(10 * time.Millisecond) {
+			if time.Now().After(deadline) {
+				t.Fatal(what)
+			}
+		}
+	}
+	wait("it never started", func() bool { return strings.HasSuffix(s.read(file), "\n") })
+	_ = cmd.Process.Kill()
+	_ = cmd.Wait()
+	wait("it is still running", func() bool { return gone(s.read(file)) })
 }

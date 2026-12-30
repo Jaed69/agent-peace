@@ -151,6 +151,7 @@ type timeCount struct {
 	programs map[string]*timeProgram
 	others   map[string]float64 // seconds of each tool of no kind
 	sessions int
+	unread   int // files or folders that could not be read
 }
 
 func (t *timeCount) add(kind string, ms float64) {
@@ -234,6 +235,7 @@ func (t *timeCount) inside(dir string) bool {
 func (t *timeCount) read(file string) {
 	open, err := os.Open(file)
 	if err != nil {
+		t.unread++
 		return
 	}
 	defer open.Close()
@@ -382,6 +384,9 @@ func checkupTime(cfg config, all, asJSON bool, out, errOut io.Writer) int {
 		root = real
 	}
 	_ = filepath.WalkDir(root, func(file string, entry fs.DirEntry, err error) error {
+		if err != nil && !errors.Is(err, fs.ErrNotExist) {
+			t.unread++
+		}
 		if err != nil || entry.IsDir() || !strings.HasSuffix(file, ".jsonl") {
 			return nil
 		}
@@ -390,6 +395,9 @@ func checkupTime(cfg config, all, asJSON bool, out, errOut io.Writer) int {
 		}
 		return nil
 	})
+	if t.unread > 0 {
+		fmt.Fprintf(errOut, "agent-peace: %d session file(s) or folder(s) could not be read: the times are too low.\n", t.unread)
+	}
 	report := t.report()
 	if asJSON {
 		printJSON(out, report)

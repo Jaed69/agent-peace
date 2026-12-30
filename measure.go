@@ -12,6 +12,7 @@ import (
 	"os/exec"
 	"os/signal"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -221,22 +222,29 @@ func (r *reader) usedSoFar(pids []int) (cpuSeconds, writtenMB float64) {
 }
 
 // signalGroup sends sig to a whole process group, and kills what is left of it
-// after a while.
-func signalGroup(group int, sig syscall.Signal) {
+// after a while. It fails if we may not: a command run with sudo is not ours.
+func signalGroup(group int, sig syscall.Signal) error {
 	_ = syscall.Kill(-group, sig)
-	for deadline := time.Now().Add(stopWait); syscall.Kill(-group, 0) == nil; time.Sleep(10 * time.Millisecond) {
+	for deadline := time.Now().Add(stopWait); !errors.Is(syscall.Kill(-group, 0), syscall.ESRCH); time.Sleep(10 * time.Millisecond) {
 		if time.Now().After(deadline) {
-			_ = syscall.Kill(-group, syscall.SIGKILL)
-			return
+			if err := syscall.Kill(-group, syscall.SIGKILL); err != nil && !errors.Is(err, syscall.ESRCH) {
+				return fmt.Errorf("could not stop process %d, which is still running: %w", group, err)
+			}
+			return nil
 		}
 	}
+	return nil
 }
 
 // run runs one command once. An error means it could not start or we were told
 // to stop; how the command itself ended is in the result.
 func (b *bench) run(argv []string, withContainers bool) (result oneRun, err error) {
 	cmd := exec.Command(argv[0], argv[1:]...)
-	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	// Its own group, so that all of it can be stopped. If we are killed it is told
+	// to end; the kernel ties that to the thread that starts it.
+	runtime.LockOSThread()
+	defer runtime.UnlockOSThread()
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true, Pdeathsig: syscall.SIGTERM}
 	var errorLines tail
 	stderr, finishErrors, err := capture(&errorLines)
 	if err != nil {
@@ -296,8 +304,14 @@ func (b *bench) run(argv []string, withContainers bool) (result oneRun, err erro
 		case elapsed = <-ended:
 			running = false
 		case received := <-b.signals:
-			signalGroup(pid, received.(syscall.Signal))
+			if err := signalGroup(pid, received.(syscall.Signal)); err != nil {
+				return result, err
+			}
 			<-ended
+			if around != nil {
+				around.look()
+				result.containerLeft = around.running
+			}
 			return result, errInterrupted
 		case <-half:
 			since, beforeAt = int64(b.proc.now()*ticksPerSecond), time.Now()
@@ -317,7 +331,9 @@ func (b *bench) run(argv []string, withContainers bool) (result oneRun, err erro
 			}
 			result.Rest = &atRest{Cores: round(used/time.Since(beforeAt).Seconds(), 4), MemoryMB: round(float64(nowKB)/1024, 1)}
 			result.stopped, running = true, false
-			signalGroup(pid, syscall.SIGTERM)
+			if err := signalGroup(pid, syscall.SIGTERM); err != nil {
+				return result, err
+			}
 			<-ended
 		case <-next.C:
 			start := time.Now()
@@ -340,7 +356,7 @@ func (b *bench) run(argv []string, withContainers bool) (result oneRun, err erro
 			result.code = status.ExitStatus()
 		}
 		if b.seconds > 0 {
-			signalGroup(pid, syscall.SIGTERM) // what a program that was to stay on left behind
+			_ = signalGroup(pid, syscall.SIGTERM) // what a program that was to stay on left behind
 		}
 	}
 	if usage.Maxrss > floorKB+ourNoiseKB {
@@ -487,20 +503,29 @@ func runMeasure(args []string, out, errOut io.Writer) int {
 		return wrongUsage("measure", args, errOut)
 	}
 	b := newBench(e.seconds)
+	// Asked before: afterwards the command's own work would count.
 	wasBusy, containerUse := busy(), usesContainers(e.argv)
+	left := false
+	leftBehind := func() {
+		if left {
+			fmt.Fprintln(errOut, leftNote)
+		}
+	}
 	var runs []oneRun
 	for range e.runs {
 		r, err := b.run(e.argv, containerUse)
+		left = left || r.containerLeft
 		if err != nil {
+			leftBehind()
 			return notRun(errOut, e.argv[0], err)
 		}
 		if r.code != 0 {
 			commandFailed(errOut, "the command", r.code, r.errors)
+			leftBehind()
 			return r.code
 		}
 		runs = append(runs, r)
 	}
-	wasBusy = busy() || wasBusy
 	now := summarise(runs)
 	now.Name, now.Command = e.name, ""
 	if e.name == "" {
@@ -525,13 +550,12 @@ func runMeasure(args []string, out, errOut io.Writer) int {
 		printMeasure(out, now, before)
 		notes = out
 	}
-	last := runs[len(runs)-1]
 	if e.seconds > 0 && slices.ContainsFunc(runs, func(r oneRun) bool { return !r.stopped }) {
 		fmt.Fprintf(notes, "It ended by itself before the %d s: measured like any command.\n", e.seconds)
 	}
 	if containerUse {
 		fmt.Fprintln(notes, containerNote)
-		if last.containerLeft {
+		if left {
 			fmt.Fprintln(notes, leftNote)
 		}
 	}
@@ -610,15 +634,17 @@ func runCompare(args []string, out, errOut io.Writer) int {
 				continue
 			}
 			r, err := b.run(c.argv, usesContainers(c.argv))
+			left = left || r.containerLeft
 			if err != nil {
+				if left {
+					fmt.Fprintln(errOut, leftNote)
+				}
 				return notRun(errOut, "sh", err)
 			}
 			c.code, c.errors = r.code, r.errors
 			c.runs = append(c.runs, r)
-			left = left || r.containerLeft
 		}
 	}
-	wasBusy = busy() || wasBusy
 
 	group, names := strconv.FormatInt(time.Now().UnixNano(), 36), map[string]int{}
 	var added []measured

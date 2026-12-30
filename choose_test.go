@@ -64,11 +64,12 @@ func TestChooseRemindsOfADecisionWhoseVersionsChanged(t *testing.T) {
 	s.idle(laptopKB, 16)
 	s.script("node", "echo v26.15.1")
 	s.script("go", "echo go version go1.27.5 linux/amd64")
+	s.script("python3", "echo Python 3.14.10")
 	folder := filepath.Join(s.home, ".config/agent-peace/decisions")
-	s.writeFile(filepath.Join(folder, "scripts.md"), "# Scripts in Node\n\nVersions: node 24.1.0, go 1.27.5\n", 0o644)
+	s.writeFile(filepath.Join(folder, "scripts.md"), "# Scripts in Node\n\nVersions: Node 24.1.0, golang 1.27.5, Python 3.0.1\n", 0o644)
 	s.writeFile(filepath.Join(folder, "service.md"), "# Service in Go\n\nVersions: go 1.27.5\n", 0o644)
 	r := s.cli("choose", "anything")
-	contains(t, r.out, "Scripts in Node", "node 24.1.0 → 26.15.1", "Service in Go")
+	contains(t, r.out, "Scripts in Node", "Node 24.1.0 → 26.15.1", "Python 3.0.1 → 3.14.10", "Service in Go")
 	if strings.Contains(r.out, "go 1.27.5 →") {
 		t.Error(r.out)
 	}

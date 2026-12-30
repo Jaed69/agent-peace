@@ -178,3 +178,16 @@ func TestCheckupTimeAdvisesOnlyWhatRunsOftenAndSlowly(t *testing.T) {
 		t.Errorf("%s", out)
 	}
 }
+
+func TestCheckupTimeSaysWhatItCouldNotRead(t *testing.T) {
+	if os.Getuid() == 0 {
+		t.Skip("root reads everything")
+	}
+	s := newSandbox(t)
+	s.writeFile(filepath.Join(s.home, ".pi/agent/sessions/a/x.jsonl"), "{}\n", 0)
+	r := s.cli("checkup", "--time", "--all")
+	contains(t, r.errOut, "1 session file(s) or folder(s) could not be read")
+	if r.code != 0 {
+		t.Errorf("%+v", r)
+	}
+}
