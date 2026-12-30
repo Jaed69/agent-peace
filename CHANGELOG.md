@@ -1,5 +1,21 @@
 # Changelog
 
+## 0.4.0 (unreleased)
+
+New commands to evaluate tools. They run only when you call them, whether agent-peace is on or off.
+
+- `choose "what you need"`: before building or installing, what this machine has, what already exists here, what was
+  measured, earlier decisions whose versions changed, and the questions to answer.
+- `measure -- COMMAND`: time, CPU, memory and disk writes, against the last time. `--seconds N` for programs that stay
+  on, with what they take at rest.
+- `compare "A" "B"`: the same task with several tools, in turns; it names a winner only when the difference is clear.
+- `checkup`: what this chat wastes, with `--all` the whole machine and its containers, and with `--time` where the
+  agents' time went in 7 days.
+- A heavy command inside `measure` or `compare` asks for its turn like any other.
+- [How to choose](docs/choosing.md): the method, and languages, Node, Bun, Vite and Docker measured on one laptop.
+- After updating, run `agent-peace install` again; `/agent-peace choose` and `/agent-peace checkup` work in chats
+  opened after that.
+
 ## 0.3.0 (2026-12-29)
 
 - Many more heavy commands are recognised: `go test` of the folder itself, of `./pkg/...` or with `-race`,

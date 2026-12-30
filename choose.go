@@ -78,7 +78,7 @@ var projectLanguages = []struct{ file, language string }{
 // commonWords say nothing about what is needed, in English or Spanish.
 const commonWords = "about after agent also build command create every from have into make need needs program script " +
 	"service small some something that their then this tool tools user want when where which with " +
-	"algo aplicacion aplicación cada comando como crear cuando desde donde hacer herramienta herramientas necesito para " +
+	"algo servidor aplicacion aplicación cada comando como crear cuando desde donde hacer herramienta herramientas necesito para " +
 	"pequeña pequeño programa quiero servicio sobre todos todas usar"
 
 func keyWords(text string) []string {

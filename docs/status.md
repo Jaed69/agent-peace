@@ -35,6 +35,10 @@ and days of use.
 With version 0.3.0, installed over 0.2.0 with everything on, which stayed on: in a new chat `go test .` was counted
 and held a turn, from `bash` and from `monitor`. The service took 6.4 MB just after starting.
 
+With the commands that evaluate tools (0.4.0, not released yet): the numbers of [how to choose](choosing.md) were
+taken with `compare`; `checkup --all` took 1.4 s and 37 MB, and `checkup --time --all` 0.6 s and 27 MB over 67 sessions;
+`choose` took 0.4 s.
+
 ## Checked only in tests
 
 - the disk-swap brake;
@@ -59,6 +63,11 @@ and held a turn, from `bash` and from `monitor`. The service took 6.4 MB just af
 - Commands shorter than about 8 seconds never get enough samples to be "known".
 - A command line with several heavy steps is recorded as one run, under the name of its first one.
 - With `heavy_slots` set, heavy commands ignore the pressure, temperature and battery brakes.
+
+- `measure` and `compare` count any container that starts meanwhile, also someone else's, and miss a process that
+  leaves the command's own tree.
+- The wake-ups of `checkup` come from one second: look twice before believing one.
+- `checkup --time` reads the logs of pi and Gentle Shell only, and of a background command it sees only the launch.
 
 ## Planned
 
