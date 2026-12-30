@@ -7,7 +7,7 @@ company has audited it.
 
 | When | What |
 |---|---|
-| `install` | `~/.local/bin/agent-peace`, `<agent home>/extensions/agent-peace.ts`, `~/.local/state/agent-peace/install.json` |
+| `install` | `~/.local/bin/agent-peace`, the guide for agents in `~/.agents/skills/agent-peace/` with a link in `~/.claude/skills/` if Claude Code is there, `<agent home>/extensions/agent-peace.ts` if pi or Gentle Shell is there, `~/.local/state/agent-peace/install.json` |
 | `on` (chat or project) | `~/.local/state/agent-peace/on.json` |
 | `on --all` | also `~/.config/systemd/user/agent-peace.service` (enabled and started), `max_concurrency` in `<agent home>/subagents.json` (the old value is recorded), and `MemoryHigh` and `CPUWeight` of your agents' unit, set with `systemctl --user set-property --runtime`, so a reboot drops them |
 | While it is used | `$XDG_RUNTIME_DIR/agent-peace/`: approvals, the queue, the limits to give back. It lives in memory. |
@@ -40,7 +40,9 @@ The commands that evaluate tools read more, only when you call them:
 
 ## Network
 
-None. The program imports no networking code and sends nothing anywhere. `report` only writes a file; sharing it
+`install.sh` downloads the program and its checksums from the release on GitHub, and installs nothing if they do not match.
+The checksum tells a damaged download, not a stolen GitHub account: to trust only the code, build it with
+`go install`. After that, none. The program imports no networking code and sends nothing anywhere. `report` only writes a file; sharing it
 is up to you.
 
 ## What could break
@@ -56,7 +58,7 @@ is up to you.
 ## Removing it
 
 `agent-peace uninstall` turns everything off, gives back `max_concurrency` (unless you changed it since) and
-the unit's limits, and removes the service, the extension, the program, the switch, the history, the counts and the measures. If a step
+the unit's limits, and removes the service, the extension, the guide for agents, the program, the switch, the history, the counts and the measures. If a step
 fails, the program and its record stay so that you can run it again.
 
 It leaves your `~/.config/agent-peace/` (settings and decisions), any report you made, the temporary files in the runtime folder, and the copy that

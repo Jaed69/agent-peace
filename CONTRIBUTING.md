@@ -11,7 +11,7 @@ shellcheck.
 gofmt -l .
 go vet ./...
 go test ./...
-shellcheck docker/install-docker.sh
+shellcheck docker/install-docker.sh install.sh
 ```
 
 The tests use fake `/proc` and `/sys` trees, a temporary HOME and fake `systemctl`, `docker` and `dockerd`.

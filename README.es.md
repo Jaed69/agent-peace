@@ -1,12 +1,103 @@
 # agent-peace
 
-**Evita que muchos agentes de programación te congelen la laptop: decide cuándo puede empezar otro subagente u otro comando pesado.**
+**Evita que muchos agentes de programación te congelen la laptop, y les ayuda a elegir herramientas ligeras con datos y no por costumbre.**
 
 [English](README.md)
 
-Si pides trabajo a varios agentes a la vez, cada uno lanza subagentes, pruebas y compilaciones. Ninguno sabe
-qué están haciendo los demás, así que la memoria se acaba y el escritorio deja de responder. agent-peace mira
-la máquina justo antes de cada lanzamiento y lo deja pasar o lo hace esperar.
+| | Qué hace | Funciona con |
+|---|---|---|
+| **Elegir** | Mide y compara herramientas en tu computadora: Docker o no, Node o Bun, Go o Python, lo que puedas ejecutar | Cualquier agente, o tú |
+| **Revisar** | Encuentra lo que se desperdicia: servidores MCP repetidos, procesos que no descansan, contenedores sin límites | Cualquier agente, o tú |
+| **Turnos** | Decide cuándo puede empezar otro subagente u otro comando pesado | pi y Gentle Shell |
+
+Solo Linux. Sin root, sin usar la red por su cuenta, sin telemetría. La herramienta responde en inglés.
+
+## Instalar
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/Jaed69/agent-peace/main/install.sh | sh
+```
+
+Descarga un solo archivo, comprueba que llegó bien y lo pone en `~/.local/bin`. También deja una guía para tus agentes:
+los que abras desde entonces saben cuándo usarla. Nada más cambia hasta que lo pidas. La misma línea sirve para
+actualizar.
+
+<details>
+<summary>Otras formas, y ver antes qué haría</summary>
+
+```sh
+# solo mostrar los cambios
+curl -fsSL https://raw.githubusercontent.com/Jaed69/agent-peace/main/install.sh | sh -s -- --dry-run
+
+# con Go 1.23 o más nuevo
+go install github.com/Jaed69/agent-peace@latest && "$(go env GOPATH)/bin/agent-peace" install
+
+# solo la guía para agentes, si ya tienes el programa
+npx skills add Jaed69/agent-peace
+```
+
+Lee [qué escribe y qué podría salir mal](docs/trust.md) y [qué está comprobado](docs/status.md) (en inglés). Es un
+proyecto personal, compartido tal como está, sin soporte garantizado.
+
+</details>
+
+## Primeros pasos
+
+Pídeselo a tu agente con tus palabras:
+
+> Usa agent-peace para decidir si esto debe ir en Docker.
+>
+> ¿Qué está gastando memoria en esta computadora? Revísalo con agent-peace.
+
+O escríbelo tú:
+
+```sh
+agent-peace checkup --all                       # qué desperdicia ahora esta computadora
+agent-peace compare "node job.js" "bun job.js"  # cuál cuesta menos aquí
+agent-peace choose "resize images"              # antes de programar o instalar (en inglés encuentra más)
+```
+
+## Para tus agentes
+
+`install` deja [una guía](skills/agent-peace/SKILL.md) donde los agentes las buscan:
+
+| Agente | Dónde |
+|---|---|
+| Codex, pi, Gentle Shell, OpenCode, Gemini CLI | `~/.agents/skills/agent-peace/` |
+| Claude Code | un enlace en `~/.claude/skills/` |
+
+Les dice que comparen antes de construir, que expliquen la elección con sus números y que enciendan los turnos solo
+cuando tú lo digas. Cualquier otro agente también puede usarla: dile que ejecute `agent-peace help`.
+
+## Elegir herramientas ligeras
+
+Estos comandos corren solo cuando alguien los llama, estén los turnos encendidos o apagados, y sirven con cualquier
+agente o sin ninguno.
+
+| Comando | Para qué |
+|---|---|
+| `agent-peace choose "achicar imágenes"` | Antes de programar o instalar: qué tiene esta máquina, qué existe ya aquí, qué se midió, qué se decidió antes y las preguntas que responder primero |
+| `agent-peace measure -- npm run build` | Tiempo, CPU, memoria y disco de un comando, comparado con la última vez |
+| `agent-peace compare "node job.js" "bun job.js"` | La misma tarea con varias herramientas: 5 corridas de cada una, por turnos |
+| `agent-peace checkup` | Qué desperdicia este chat: servidores MCP repetidos, procesos que no descansan. `--all` mira toda la máquina y sus contenedores; `--time`, en qué se fue el tiempo de los agentes |
+
+`compare` sirve para todo lo que puedas escribir: un lenguaje, un empaquetador, un contenedor contra el mismo
+programa sin él. Para un servidor o algo que se queda abierto, agrega `--seconds 20` y verás lo que gasta en
+reposo. `measure` y `compare` ejecutan de verdad tus comandos, y `compare` varias veces: no les des uno que
+publique o borre.
+
+[Cómo elegir](docs/choosing.md) (en inglés) tiene el método y lo medido en una laptop: lenguajes, Node o Bun,
+Vite o Bun, con Docker o sin él.
+
+## Evitar que la laptop se congele
+
+Si pides trabajo a varios agentes a la vez, cada uno lanza subagentes, pruebas y compilaciones. Ninguno sabe qué están
+haciendo los demás, así que la memoria se acaba y el escritorio deja de responder. Con los turnos encendidos,
+agent-peace mira la máquina justo antes de cada lanzamiento y lo deja pasar o lo hace esperar.
+
+Esta parte necesita [pi](https://github.com/earendil-works/pi) o
+[Gentle Shell](https://github.com/Gentleman-Programming/gentle-shell), systemd y cgroup v2, y está **apagada hasta que
+la enciendas**.
 
 ```console
 $ agent-peace status
@@ -22,28 +113,6 @@ Subagents: 3 running, 0 about to start, limit 6 (at most 8) → one more fits
 Heavy commands: 0 running, 0 about to start, at most 4 → another may start
   Why: there is a turn
 ```
-
-La herramienta responde en inglés.
-
-> **Antes de instalar.** Necesita Linux con systemd y cgroup v2. Hoy solo funciona con
-> [pi](https://github.com/earendil-works/pi) y [Gentle Shell](https://github.com/Gentleman-Programming/gentle-shell). Está **apagada hasta que la enciendas**. Es un
-> proyecto personal, compartido tal como está, sin soporte garantizado. Lee [qué escribe y qué podría salir
-> mal](docs/trust.md) y [qué está comprobado](docs/status.md) (en inglés).
-
-## Instalar
-
-Con Go 1.23 o más nuevo:
-
-```sh
-go install github.com/Jaed69/agent-peace@latest
-"$(go env GOPATH)/bin/agent-peace" install
-```
-
-`install` no necesita root. Copia el programa a `~/.local/bin/agent-peace` y agrega la extensión a tu agente.
-No enciende nada. Las sesiones nuevas de pi la cargan; las abiertas, al reiniciarlas. `install --dry-run`
-muestra los cambios sin hacerlos. Si tu terminal no encuentra `agent-peace`, agrega `~/.local/bin` a tu `PATH`.
-
-## Encender
 
 En un chat, escribe `/agent-peace on`. Desde una terminal, di dónde:
 
@@ -66,7 +135,7 @@ Solo `--all` toca lo que comparten todos los chats: un servicio de usuario que p
 (`MemoryHigh`) y un peso de CPU a la unidad donde corren tus agentes, `max_concurrency` en `subagents.json` y
 el registro de lo que de verdad gastan tus comandos pesados.
 
-## Qué controla
+### Qué controla
 
 - **Subagentes**: empieza otro si cabe en la memoria libre que queda después de una reserva para el sistema, y
   la máquina no está bajo presión, caliente ni con poca batería.
@@ -83,26 +152,6 @@ around it.
 ```
 
 Las reglas y los números están en [cómo funciona](docs/how-it-works.md) (en inglés).
-
-## Evaluar herramientas
-
-agent-peace también ayuda a decidir con qué construir algo y qué dejar de usar. Estos comandos corren solo
-cuando los llamas, esté encendido o apagado, y no cambian nada.
-
-| Comando | Para qué |
-|---|---|
-| `agent-peace choose "achicar imágenes"` | Antes de programar o instalar: qué tiene esta máquina, qué existe ya aquí, qué se midió, qué se decidió antes y las preguntas que responder primero |
-| `agent-peace measure -- npm run build` | Tiempo, CPU, memoria y disco de un comando, comparado con la última vez |
-| `agent-peace compare "node job.js" "bun job.js"` | La misma tarea con varias herramientas: 5 corridas de cada una, por turnos |
-| `agent-peace checkup` | Qué desperdicia este chat: servidores MCP repetidos, procesos que no descansan. `--all` mira toda la máquina y sus contenedores; `--time`, en qué se fue el tiempo de los agentes |
-
-`compare` sirve para todo lo que puedas escribir: un lenguaje, un empaquetador, un contenedor contra el mismo
-programa sin él. Para un servidor o algo que se queda abierto, agrega `--seconds 20` y verás lo que gasta en
-reposo. `measure` y `compare` ejecutan de verdad tus comandos, y `compare` varias veces: no les des uno que
-publique o borre.
-
-[Cómo elegir](docs/choosing.md) (en inglés) tiene el método y lo medido en una laptop: lenguajes, Node o Bun,
-Vite o Bun, con Docker o sin él.
 
 ## Lo que nunca hace
 

@@ -1,6 +1,6 @@
 # Status
 
-Version 0.4.0, 2026-12-29.
+Version 0.5.0, 2026-12-29.
 
 ## Checked on a real laptop
 
@@ -53,7 +53,7 @@ taken with `compare`; `checkup --all` took 1.4 s and 37 MB, and `checkup --time 
 
 ## Known limits
 
-- Linux with systemd and cgroup v2 only; pi and Gentle Shell only.
+- Linux only. The turns need systemd, cgroup v2 and pi or Gentle Shell; the rest does not.
 - Only the [listed commands](how-it-works.md#what-counts-as-heavy) are heavy. Script files are not looked
   into.
 - The project scope follows the folder the call comes from: `cd elsewhere && cargo build` still counts for the

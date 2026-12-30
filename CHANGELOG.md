@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.5.0 (2026-12-29)
+
+- One line installs it, without Go: `curl -fsSL https://raw.githubusercontent.com/Jaed69/agent-peace/main/install.sh | sh`.
+  Every release now carries the program for x86-64 and ARM, with checksums.
+- `install` leaves a guide (a skill) for agents: Codex, pi, Gentle Shell, OpenCode and Gemini CLI read it from
+  `~/.agents/skills`, Claude Code through a link. `uninstall` takes it away.
+- It installs also without pi or Gentle Shell: only the turns need one of them.
+- `install` ends with what to try first and says if `~/.local/bin` is not in the `PATH`.
+- In the repository, the program moved to `internal/app`. `go install github.com/Jaed69/agent-peace@latest` is the same.
+
 ## 0.4.0 (2026-12-29)
 
 New commands to evaluate tools. They run only when you call them, whether agent-peace is on or off.

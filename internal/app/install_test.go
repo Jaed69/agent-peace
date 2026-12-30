@@ -201,6 +201,7 @@ func TestAgentHomeSelection(t *testing.T) {
 		it := newInstallTest(t)
 		if name == "pi" {
 			os.RemoveAll(filepath.Join(it.home, ".gentle-shell"))
+			it.script("pi", "")
 		}
 		if name == "GENTLE_PI_AGENT_HOME" {
 			it.env["PI_CODING_AGENT_DIR"] = filepath.Join(it.home, "two")

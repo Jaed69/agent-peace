@@ -1,0 +1,44 @@
+# A tag v1.2.3 publishes that release: tests, programs, checksums and the notes
+# of CHANGELOG.md.
+name: release
+on:
+  push:
+    tags: ["v*"]
+permissions:
+  contents: read
+jobs:
+  test:
+    uses: ./.github/workflows/test.yml
+  publish:
+    needs: test
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0 # the version of the program comes from the tag
+      - uses: actions/setup-go@v5
+        with:
+          go-version: stable # from 1.24 on, the program knows its tag
+          cache: false
+      - name: Build
+        run: |
+          mkdir ../dist
+          for arch in amd64 arm64; do
+            CGO_ENABLED=0 GOARCH=$arch go build -trimpath -ldflags="-s -w" -o "../dist/agent-peace-linux-$arch" .
+          done
+          cd ../dist
+          sha256sum agent-peace-linux-* >checksums.txt
+          cat checksums.txt
+          test "$(./agent-peace-linux-amd64 --version)" = "agent-peace $GITHUB_REF_NAME"
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          version=${GITHUB_REF_NAME#v}
+          awk -v head="## $version " 'index($0 " ", head) == 1 {on = 1; next} /^## /{on = 0} on' CHANGELOG.md |
+            sed "s#](docs/#](https://github.com/$GITHUB_REPOSITORY/blob/$GITHUB_REF_NAME/docs/#g" >../notes.md
+          test -s ../notes.md
+          gh release create "$GITHUB_REF_NAME" --verify-tag --title "agent-peace $version" --notes-file ../notes.md ../dist/*

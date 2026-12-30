@@ -15,6 +15,7 @@ import (
 	"io"
 	"io/fs"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strconv"
@@ -284,17 +285,44 @@ func install(dryRun bool, out, errOut io.Writer) int {
 		fmt.Fprintf(errOut, "agent-peace: nothing was installed.\n%v\n", problems)
 		return 1
 	}
-	files := append(put(p.binary, program, 0o755), put(p.extension(p.agentHome), extension.Source, 0o644)...)
+	files := put(p.binary, program, 0o755)
+	withPi := p.hasPi()
+	if withPi {
+		files = append(files, put(p.extension(p.agentHome), extension.Source, 0o644)...)
+	}
+	files = append(files, skillSteps(out)...)
 	// The record goes first and alone: without it nothing could be restored. The
 	// settings only change once the files that need them are there.
 	code := runSteps(append([][]step{keep, files}, change...), dryRun, "agent-peace install", out, errOut)
 	if code == 0 && !dryRun {
-		fmt.Fprintln(out, "Done. New pi sessions load agent-peace; open ones after a restart.")
-		if !on.All && len(on.Chats) == 0 && len(on.Projects) == 0 {
-			fmt.Fprintln(out, "It is off and holds nothing: turn it on with agent-peace on (this chat), --project or --all.")
-		}
+		sayInstalled(out, p, withPi, on)
 	}
 	return code
+}
+
+// hasPi: there is a pi or Gentle Shell whose calls can be held.
+func (p places) hasPi() bool {
+	if info, err := os.Stat(p.agentHome); err == nil && info.IsDir() {
+		return true
+	}
+	_, err := exec.LookPath("pi")
+	return err == nil || os.Getenv("GENTLE_PI_AGENT_HOME") != "" || os.Getenv("PI_CODING_AGENT_DIR") != ""
+}
+
+// sayInstalled tells what works now and what to try first.
+func sayInstalled(out io.Writer, p places, withPi bool, on switches) {
+	fmt.Fprintln(out, "Done. Agents you open from now on know agent-peace. Try:")
+	fmt.Fprintln(out, "  agent-peace checkup --all          what this computer wastes now")
+	fmt.Fprintln(out, "  agent-peace choose \"what I need\"   before building or installing something")
+	switch {
+	case !withPi:
+		fmt.Fprintln(out, "pi or Gentle Shell was not found: subagents and heavy commands cannot be held. Everything else works.")
+	case !on.All && len(on.Chats) == 0 && len(on.Projects) == 0:
+		fmt.Fprintln(out, "It is off and holds nothing: turn it on with agent-peace on (this chat), --project or --all.")
+	}
+	if dir := filepath.Dir(p.binary); !slices.Contains(filepath.SplitList(os.Getenv("PATH")), dir) {
+		fmt.Fprintf(out, "%s is not in your PATH. Add it, or type %s\n", dir, p.binary)
+	}
 }
 
 // removeFormer uninstalls what is left under the first name, giving back what it
@@ -535,6 +563,9 @@ func removal(p places, record installRecord, out io.Writer) ([][]step, error) {
 		if path := p.extension(home); ours(path, p.isExtension) {
 			files = append(files, remove(path))
 		}
+	}
+	if p.product == current {
+		files = append(files, skillRemoval()...)
 	}
 	if ours(p.binary, p.isBinary) {
 		last = append(last, remove(p.binary))
