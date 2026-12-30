@@ -298,3 +298,27 @@ func TestStatusShowsTheServiceCost(t *testing.T) {
 		t.Errorf("%s", r.out)
 	}
 }
+
+// The reserve is for the desktop: when this one needs more than the reserve leaves for it, the
+// agents get less, whatever slice or service of the session it runs in.
+func TestTheDesktopComesBeforeTheAgents(t *testing.T) {
+	st := newServiceTest(t)
+	st.unit(agentUnit)
+	user := fmt.Sprintf("user.slice/user-%d.slice", os.Getuid())
+	agents := strings.TrimPrefix(strings.TrimSuffix(unitDir(agentUnit), "/"), "sys/fs/cgroup/")
+	st.slice(user, 5000)
+	st.slice(agents, 3000) // 2000 MB of desktop fit in the reserve of 4096
+	cmd := st.start()
+	defer stop(t, cmd)
+	if got := st.settle(1)[0]; !strings.HasSuffix(got, "MemoryHigh=10240M") {
+		t.Fatalf("%q", got)
+	}
+	st.slice(user, 9000) // 6000 of desktop: the reserve grows to it plus 1024 for what comes next
+	if got := st.settle(2)[1]; !strings.HasSuffix(got, "MemoryHigh=7312M") {
+		t.Errorf("%q", got)
+	}
+	st.slice(agents, 7000) // the agents' own memory is not the desktop's
+	if got := st.settle(3)[2]; !strings.HasSuffix(got, "MemoryHigh=10240M") {
+		t.Errorf("%q", got)
+	}
+}

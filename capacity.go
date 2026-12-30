@@ -6,6 +6,7 @@ package main
 import (
 	"fmt"
 	"math"
+	"os"
 	"strings"
 )
 
@@ -232,12 +233,33 @@ func heavyVerdict(s snapshot, cfg config, load heavyLoad) (allowed bool, reason,
 func ceilingMB(r *reader, cfg config) int {
 	totalKB, _ := r.memory()
 	total := int(totalKB / 1024)
-	ceiling := total - reserveMB(total, cfg) - int(r.swap().zramMemoryBytes/mib)
+	reserve := reserveMB(total, cfg)
+	if cfg.ReserveMB == 0 {
+		// It is for the desktop, which comes first: if this needs more, the reserve grows.
+		reserve = max(reserve, desktopMB(r, cfg)+desktopRoomMB)
+	}
+	ceiling := total - reserve - int(r.swap().zramMemoryBytes/mib)
 	for _, slice := range []string{"system.slice", "agent_peace_docker.slice"} {
 		stat := r.keyed("sys/fs/cgroup/" + slice + "/memory.stat")
 		ceiling -= int((stat["anon"] + stat["shmem"]) / mib)
 	}
 	return min(max(ceiling, total*40/100), total*85/100)
+}
+
+// desktopRoomMB is left free above what the desktop already takes.
+const desktopRoomMB = 1024
+
+// desktopMB is what the user's session takes without the unit the agents run in.
+func desktopMB(r *reader, cfg config) int {
+	taken := func(cgroup string) int64 {
+		stat := r.keyed(cgroup + "/memory.stat")
+		return stat["anon"] + stat["shmem"]
+	}
+	all := taken(fmt.Sprintf("sys/fs/cgroup/user.slice/user-%d.slice", os.Getuid()))
+	if dir, ok := r.unitCgroup(cfg.AgentUnit); ok {
+		all -= taken(dir)
+	}
+	return max(0, int(all/mib))
 }
 
 func gigabytes(mb int) string { return fmt.Sprintf("%.1f GB", float64(mb)/1024) }
