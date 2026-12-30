@@ -328,3 +328,13 @@ func TestUninstallRemovesTheMeasures(t *testing.T) {
 		t.Errorf("saved %v, then left behind", saved)
 	}
 }
+
+// How long a program was left running says nothing about how long it takes.
+func TestMeasureKeepsProgramsThatStayOnApart(t *testing.T) {
+	s := newSandbox(t)
+	s.idle(laptopKB, 16)
+	s.measure("--seconds", "1", "--", "sleep", "1.2")
+	if m := s.measure("--", "sleep", "1.2"); m.Before != nil {
+		t.Errorf("compared with %+v", m.Before)
+	}
+}

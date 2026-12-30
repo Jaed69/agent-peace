@@ -252,15 +252,12 @@ func runChoose(args []string, out, errOut io.Writer) int {
 		line("Measured on this machine, latest first:")
 		slices.Reverse(list)
 		for _, m := range list[:min(len(list), 8)] {
-			under, rest := "", ""
-			if m.MemoryBelow {
-				under = "under "
-			}
+			rest := ""
 			if m.Rest != nil {
-				rest = fmt.Sprintf("; at rest %.2f %% of a core, %.0f MB", m.Rest.Cores*100, m.Rest.MemoryMB)
+				rest = "; at rest " + m.Rest.text()
 			}
-			line("  %s  %s: %s, %s%.0f MB%s", m.Date, m.Name,
-				time.Duration(m.Seconds*float64(time.Second)).Round(100*time.Microsecond).String(), under, m.MemoryMB, rest)
+			line("  %s  %s: %s, %s%s", m.Date, m.Name,
+				duration(m.Seconds), m.memoryText(), rest)
 		}
 	}
 	if list := decisions(versions); len(list) > 0 {

@@ -313,7 +313,7 @@ func (b *bench) run(argv []string, withContainers bool) (result oneRun, err erro
 				now, _ := around.used()
 				used += now - beforeContainers
 			}
-			result.Rest = &atRest{Cores: round(used/time.Since(beforeAt).Seconds(), 2), MemoryMB: round(float64(nowKB)/1024, 1)}
+			result.Rest = &atRest{Cores: round(used/time.Since(beforeAt).Seconds(), 4), MemoryMB: round(float64(nowKB)/1024, 1)}
 			result.stopped, running = true, false
 			signalGroup(pid, syscall.SIGTERM)
 			<-ended
@@ -505,7 +505,8 @@ func runMeasure(args []string, out, errOut io.Writer) int {
 	}
 	var before *measured
 	for _, m := range readMeasures() {
-		if m.Group == "" && m.Project == now.Project && m.Name == now.Name && m.Command == now.Command {
+		if m.Group == "" && m.Project == now.Project && m.Name == now.Name && m.Command == now.Command &&
+			(m.Rest == nil) == (now.Rest == nil) { // one left running is another question
 			before = &m
 		}
 	}

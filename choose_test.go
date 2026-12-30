@@ -56,7 +56,7 @@ func TestChooseShowsWhatWasMeasured(t *testing.T) {
 	s.idle(laptopKB, 16)
 	s.writeFile(filepath.Join(s.home, ".local/state/agent-peace/measures.json"),
 		`[{"name":"bun","date":"2026-12-29","runs":5,"seconds":0.021,"cpu_seconds":0.02,"memory_mb":31}]`, 0o600)
-	contains(t, s.cli("choose", "a script").out, "bun", "2026-12-29", "21ms", "31 MB")
+	contains(t, s.cli("choose", "a script").out, "bun", "2026-12-29", "21 ms", "31 MB")
 }
 
 func TestChooseRemindsOfADecisionWhoseVersionsChanged(t *testing.T) {

@@ -213,7 +213,7 @@ const (
 
 // containers puts two containers on the machine and a docker that describes them.
 // It writes every call down, and leaks marker if asked for more than it should be.
-func containers(s *sandbox, marker string) *machine {
+func fakeContainers(s *sandbox, marker string) *machine {
 	m := s.idle(16*gb, 16)
 	m.process(proc{pid: 20, argv: []string{"/usr/bin/dockerd"}, rssKB: 120 * mb})
 	m.container(30, 31, 1, webID, 200, "node", "server.js", marker)
@@ -236,7 +236,7 @@ esac
 func TestCheckupContainers(t *testing.T) {
 	s := newSandbox(t)
 	s.still()
-	containers(s, "SECRETMARK")
+	fakeContainers(s, "SECRETMARK")
 	s.script("docker", s.read(filepath.Join(s.bin, "docker"))) // over the empty one of still
 	r := s.checkup("--all")
 	if r.group("container", "web").RAMMB != 200 || r.group("container", "idle").RAMMB != 100 || r.group("engine", "docker").RAMMB != 120 {
@@ -300,7 +300,7 @@ func TestCheckupNeverShowsWhatIsPrivate(t *testing.T) {
 	const mark = "SECRETMARK"
 	s := newSandbox(t)
 	s.still()
-	m := containers(s, mark)
+	m := fakeContainers(s, mark)
 	s.script("docker", s.read(filepath.Join(s.bin, "docker")))
 	for pid, argv := range [][]string{
 		{"/usr/bin/curl", "https://x.test/" + mark, "-H", "Authorization: " + mark},
