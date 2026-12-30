@@ -45,7 +45,7 @@ var (
 type places struct {
 	product
 	binary, unit, record, switches, history, ceiling, agentHome string
-	counted                                                     []string // the files of the count
+	counted                                                     []string // the files of the count and of `measure`
 }
 
 func locate() places { return locateAs(current) }
@@ -60,8 +60,9 @@ func locateAs(tool product) places {
 		record:   filepath.Join(state, "install.json"),
 		switches: filepath.Join(state, "on.json"),
 		history:  filepath.Join(state, "history.jsonl"),
-		counted:  []string{filepath.Join(state, "counts.json"), filepath.Join(state, "failures.json")},
-		ceiling:  filepath.Join(stateDirOf(tool.name), "ceiling.json"),
+		counted: []string{filepath.Join(state, "counts.json"), filepath.Join(state, "failures.json"),
+			filepath.Join(state, "measures.json")},
+		ceiling: filepath.Join(stateDirOf(tool.name), "ceiling.json"),
 	}
 	switch {
 	case os.Getenv("GENTLE_PI_AGENT_HOME") != "":

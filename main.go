@@ -24,6 +24,20 @@ const help = `agent-peace: how much work this machine can take right now.
                                   this folder; with --all, of every project
   agent-peace report              write ~/agent-peace-report.txt: the machine and how
                                   the calls of agents went; nothing is sent
+
+Evaluate tools, only when you ask:
+  agent-peace choose "WHAT YOU NEED"
+                                  before building or installing: what this machine
+                                  has, what was measured, and what to answer first
+  agent-peace measure [--runs N] [--seconds N] [--name NAME] [--json] -- COMMAND
+                                  time, CPU, memory and disk of a command, against the
+                                  last time; --seconds for programs that stay on
+  agent-peace compare [--runs N] [--seconds N] [--json] "COMMAND" "COMMAND"...
+                                  the same task with several tools (5 runs of each)
+  agent-peace checkup [--all] [--time] [--json]
+                                  what this chat wastes; --all, the whole machine;
+                                  --time, where the agents' time went in 7 days
+
   agent-peace install [--dry-run]     install for your user, without root, turned off
   agent-peace uninstall [--dry-run]   turn everything off and leave it all as it was
   agent-peace help                this help
@@ -64,6 +78,14 @@ var commands = map[string][]string{
 	"docker-json": {"add", "remove"}, // used by docker/install-docker.sh
 }
 
+// evaluators read their own arguments: a command or a text of the user.
+var evaluators = map[string]func(args []string, out, errOut io.Writer) int{
+	"measure": runMeasure,
+	"compare": runCompare,
+	"choose":  runChoose,
+	"checkup": runCheckup,
+}
+
 type options struct {
 	flags        map[string]bool
 	asker        asker
@@ -86,6 +108,13 @@ func run(args []string, in io.Reader, out, errOut io.Writer) int {
 	if command == "--version" {
 		fmt.Fprintln(out, "agent-peace", version())
 		return 0
+	}
+	if evaluate, ok := evaluators[command]; ok {
+		if slices.Contains([]string{"--help", "-h"}, append(args, "")[0]) {
+			fmt.Fprint(out, help)
+			return 0
+		}
+		return evaluate(args, out, errOut)
 	}
 	accepted, known := commands[command]
 	opts := options{flags: map[string]bool{}, waited: -1, took: -1}
