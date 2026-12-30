@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.4.0 (unreleased)
+## 0.4.0 (2026-12-29)
 
 New commands to evaluate tools. They run only when you call them, whether agent-peace is on or off.
 

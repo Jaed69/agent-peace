@@ -1,6 +1,6 @@
 # Status
 
-Version 0.3.0, 2026-12-29.
+Version 0.4.0, 2026-12-29.
 
 ## Checked on a real laptop
 
@@ -35,7 +35,7 @@ and days of use.
 With version 0.3.0, installed over 0.2.0 with everything on, which stayed on: in a new chat `go test .` was counted
 and held a turn, from `bash` and from `monitor`. The service took 6.4 MB just after starting.
 
-With the commands that evaluate tools (0.4.0, not released yet): the numbers of [how to choose](choosing.md) were
+With the commands that evaluate tools (0.4.0): the numbers of [how to choose](choosing.md) were
 taken with `compare`; `checkup --all` took 1.4 s and 37 MB, and `checkup --time --all` 0.6 s and 27 MB over 67 sessions;
 `choose` took 0.4 s.
 
