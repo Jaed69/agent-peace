@@ -20,6 +20,9 @@ type runsResult struct {
 	measured
 	MinSeconds float64 `json:"min_seconds"`
 	MaxSeconds float64 `json:"max_seconds"`
+
+	low, high   float64 // the middle half of the times: one slow run does not count
+	inContainer bool
 }
 
 func round(value float64, decimals int) float64 {
@@ -58,6 +61,13 @@ func summarise(runs []oneRun) *runsResult {
 		}
 	}
 	s.MinSeconds, s.MaxSeconds = round(low, 4), round(high, 4)
+	times := make([]float64, len(runs))
+	for i, r := range runs {
+		times[i] = r.Seconds
+	}
+	slices.Sort(times)
+	s.low, s.high = times[len(times)/4], times[len(times)-1-len(times)/4]
+	s.inContainer = slices.ContainsFunc(runs, func(r oneRun) bool { return r.inContainer })
 	if len(rest) > 0 {
 		s.Rest = &atRest{Cores: round(median(rest, func(r oneRun) float64 { return r.Rest.Cores }), 4)}
 		for _, r := range rest {
@@ -233,8 +243,18 @@ func printTable(out io.Writer, list []contender, stayOn bool) {
 	if !stayOn {
 		verdict(out, list, passed, "Fastest", "Time", func(r *runsResult) float64 { return r.Seconds },
 			func(best, other *runsResult) bool {
-				return other.Seconds < best.Seconds*1.1 || other.MinSeconds <= best.MaxSeconds
+				return other.Seconds < best.Seconds*1.1 || other.low <= best.high
 			})
+	}
+	contained := 0
+	for _, i := range passed {
+		if list[i].result.inContainer {
+			contained++
+		}
+	}
+	if contained > 0 && contained < len(passed) {
+		fmt.Fprintln(out, "Memory: not compared; what runs in a container is counted without the files it shares.")
+		return
 	}
 	verdict(out, list, passed, "Least memory", "Memory", func(r *runsResult) float64 { return r.MemoryMB },
 		func(best, other *runsResult) bool {

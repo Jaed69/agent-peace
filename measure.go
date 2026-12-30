@@ -22,13 +22,14 @@ import (
 )
 
 const (
-	firstPause = 5 * time.Millisecond  // between two looks at the memory, at first
-	lastPause  = 50 * time.Millisecond // and from 2 s on
-	costShare  = 20                    // at least this many times what a look cost
-	stopWait   = 5 * time.Second       // from SIGTERM to SIGKILL
-	drainWait  = 200 * time.Millisecond
-	tailBytes  = 2048 // of the error lines of a command that failed
-	busyCPU    = 10   // CPU pressure above this: the numbers may be high
+	firstPause  = 5 * time.Millisecond  // between two looks at the memory, at first
+	lastPause   = 50 * time.Millisecond // and from 2 s on
+	costShare   = 20                    // at least this many times what a look cost
+	stopWait    = 5 * time.Second       // from SIGTERM to SIGKILL
+	enoughLooks = 10                    // fewer may miss the peak of a small program
+	drainWait   = 200 * time.Millisecond
+	tailBytes   = 2048 // of the error lines of a command that failed
+	busyCPU     = 10   // CPU pressure above this: the numbers may be high
 	// The kernel counts pages roughly, and our own peak grows a little while a
 	// child starts: seen up to 2 MB.
 	ourNoiseKB = 4096
@@ -116,6 +117,7 @@ func wrongUsage(verb string, args []string, errOut io.Writer) int {
 // oneRun is what one run of a command took.
 type oneRun struct {
 	measured
+	inContainer   bool   // some of it ran in a container
 	code          int    // exit code; 0 if it was stopped by us
 	errors        string // its last error lines, if it failed
 	stopped       bool   // by us, after --seconds
@@ -343,8 +345,8 @@ func (b *bench) run(argv []string, withContainers bool) (result oneRun, err erro
 	}
 	if usage.Maxrss > floorKB+ourNoiseKB {
 		peakKB = max(peakKB, usage.Maxrss)
-	} else if looks < 2 && peakKB < floorKB {
-		peakKB = 0 // it ended before a second look: what the first saw is not its peak
+	} else if looks < enoughLooks && peakKB < floorKB {
+		peakKB = 0 // too short: the looks may all have missed its peak
 	}
 	if around != nil {
 		around.look()
@@ -352,6 +354,7 @@ func (b *bench) run(argv []string, withContainers bool) (result oneRun, err erro
 		result.CPUSeconds += cpu
 		result.WrittenMB += written
 		result.containerLeft = around.running
+		result.inContainer = len(around.seen) > 0
 	}
 	if peakKB == 0 { // whatever it took is within what the kernel says
 		peakKB, result.MemoryBelow = max(floorKB, usage.Maxrss), true

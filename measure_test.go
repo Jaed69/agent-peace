@@ -124,7 +124,7 @@ func TestMeasureAProgramThatStaysOn(t *testing.T) {
 		t.Errorf("%+v %+v", m, m.Rest)
 	}
 	r := s.cli("measure", "--seconds", "1", "--", "sh", "-c", "while :; do :; done")
-	contains(t, r.out, "at rest", "cores")
+	contains(t, r.out, "at rest", "% of a core")
 	var busy measurement
 	s.parse(s.cli("measure", "--json", "--seconds", "1", "--", "sh", "-c", "while :; do :; done"), &busy)
 	if busy.Rest == nil || busy.Rest.Cores < 0.1 || busy.CPUSeconds < 0.1 {
@@ -274,7 +274,7 @@ func TestCompare(t *testing.T) {
 	}
 	// Programs that stay on: one run each, at rest too, their output not compared.
 	r = s.cli("compare", "--seconds", "1", "echo a; sleep 9", "sleep 9")
-	contains(t, r.out, "at rest", "cores")
+	contains(t, r.out, "at rest", "% of a core")
 	if r.code != 0 || strings.Contains(r.out, "not print") || strings.Contains(r.out, "Fastest") {
 		t.Errorf("%+v", r)
 	}
@@ -336,5 +336,38 @@ func TestMeasureKeepsProgramsThatStayOnApart(t *testing.T) {
 	s.measure("--seconds", "1", "--", "sleep", "1.2")
 	if m := s.measure("--", "sleep", "1.2"); m.Before != nil {
 		t.Errorf("compared with %+v", m.Before)
+	}
+}
+
+// One slow run out of several must not hide a clear difference.
+func TestOneSlowRunIsNotATie(t *testing.T) {
+	runsOf := func(times ...float64) contender {
+		var runs []oneRun
+		for _, seconds := range times {
+			runs = append(runs, oneRun{measured: measured{Seconds: seconds, MemoryMB: 1}})
+		}
+		return contender{text: "tool", result: summarise(runs)}
+	}
+	table := func(list ...contender) string {
+		var out strings.Builder
+		printTable(&out, list, false)
+		return out.String()
+	}
+	fast := runsOf(0.004, 0.004, 0.030, 0.004, 0.005)
+	contains(t, table(runsOf(0.028, 0.029, 0.028, 0.027, 0.028), fast), "Fastest: 2, tool")
+	contains(t, table(runsOf(0.004, 0.006, 0.005, 0.007, 0.004), fast), "Time: a tie")
+
+	contained := runsOf(0.3)
+	contained.result.inContainer = true
+	contains(t, table(runsOf(0.1), contained), "Memory: not compared")
+	contains(t, table(contained, contained), "Memory: a tie")
+}
+
+// Something so short is only known to be under a bound.
+func TestMeasureDoesNotInventTheMemoryOfAShortProgram(t *testing.T) {
+	s := newSandbox(t)
+	s.idle(laptopKB, 16)
+	if m := s.measure("--runs", "3", "--", "sleep", "0.012"); !m.MemoryBelow {
+		t.Errorf("%+v", m.measured)
 	}
 }
