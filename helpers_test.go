@@ -317,3 +317,67 @@ func (m *machine) subagents(count, pssKB int) {
 		m.process(proc{pid: pid, comm: "pi", ppid: 100, pssKB: pssKB})
 	}
 }
+
+// --- `measure` and `compare` ---
+
+type measurement struct {
+	measured
+	Min    float64   `json:"min_seconds"`
+	Max    float64   `json:"max_seconds"`
+	Busy   bool      `json:"busy"`
+	Before *measured `json:"before"`
+}
+
+type comparison struct {
+	Results []struct {
+		Command  int     `json:"command"`
+		Name     string  `json:"name"`
+		Failed   bool    `json:"failed"`
+		ExitCode int     `json:"exit_code"`
+		Seconds  float64 `json:"seconds"`
+	} `json:"results"`
+	SameOutput bool `json:"same_output"`
+}
+
+// in runs the program from a folder.
+func (s *sandbox) in(dir string, args ...string) result {
+	s.t.Helper()
+	cmd := s.command("", args...)
+	cmd.Dir = dir
+	return s.exec(cmd)
+}
+
+func (s *sandbox) measure(args ...string) measurement {
+	s.t.Helper()
+	var m measurement
+	r := s.cli(append([]string{"measure", "--json"}, args...)...)
+	if r.code != 0 {
+		s.t.Fatalf("measure %q: %+v", args, r)
+	}
+	s.parse(r, &m)
+	return m
+}
+
+func (s *sandbox) saved() string {
+	return s.read(filepath.Join(s.home, ".local/state/agent-peace/measures.json"))
+}
+
+func contains(t *testing.T, text string, wanted ...string) {
+	t.Helper()
+	for _, w := range wanted {
+		if !strings.Contains(text, w) {
+			t.Errorf("no %q in:\n%s", w, text)
+		}
+	}
+}
+
+func gone(pid string) bool {
+	data, err := os.ReadFile("/proc/" + strings.TrimSpace(pid) + "/stat")
+	return err != nil || strings.Contains(string(data), ") Z ")
+}
+
+func readMeasuresOf(s *sandbox) (list []measured) {
+	s.t.Helper()
+	s.parse(result{out: s.saved()}, &list)
+	return list
+}

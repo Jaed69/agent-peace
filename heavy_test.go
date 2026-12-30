@@ -4,6 +4,7 @@ package main
 
 import (
 	"path/filepath"
+	"slices"
 	"testing"
 )
 
@@ -104,6 +105,12 @@ var heavyCommands = []string{
 	`ffmpeg -y -i a.mp4 -vf scale=1280:-2 b.mp4`,
 	`whisper talk.mp3 --model small`,
 	`uvx whisperx a.wav`,
+	`agent-peace measure -- cargo build`,
+	`agent-peace measure --runs 2 --name x --json -- go test ./...`,
+	`~/.local/bin/agent-peace measure -- sh -c 'npm test'`,
+	`agent-peace compare "ls" "cargo build"`,
+	`agent-peace compare --runs 2 "cd x && npm test" "ls" --json`,
+	`timeout 900 agent-peace compare "docker build ." "ls"`,
 }
 
 var lightCommands = []string{
@@ -191,6 +198,13 @@ var lightCommands = []string{
 	`whisper --help`,
 	`grep -rn "make test" .`,
 	`echo ffmpeg -i a b`,
+	`agent-peace measure -- ls`,
+	`agent-peace measure --name "cargo build" -- true`,
+	`agent-peace measure -- cargo build --help`,
+	`agent-peace compare "ls" "echo cargo build"`,
+	`agent-peace compare --help`,
+	`agent-peace learned npm test`,
+	`echo agent-peace measure -- cargo build`,
 	"",
 }
 
@@ -272,6 +286,8 @@ func TestShellsTextAndItsOwnCallsDoNotCount(t *testing.T) {
 		{"sh", "-c", "cargo build"},
 		{"grep", "cargo build"},
 		{"/h/.local/bin/agent-peace", "heavy"},
+		{"agent-peace", "measure", "--", "cargo", "build"},
+		{"agent-peace", "compare", "cargo build", "npm test"},
 		{"vim", "pytest"},
 	} {
 		m.process(proc{pid: pid + 10, argv: argv})
@@ -331,6 +347,20 @@ func TestWithNothingRunningItIsAlwaysAllowed(t *testing.T) {
 	s.machine(4*gb, 2, 100*mb).pressure("memory", 99)
 	if first, second := s.heavy("cargo build"), s.heavy("cargo build"); !first.Allowed || second.Allowed {
 		t.Errorf("%+v %+v", first, second)
+	}
+}
+
+// What `measure` and `compare` run is learned under its own name.
+func TestHeavyInsideAnEvaluationIsNamed(t *testing.T) {
+	for text, want := range map[string][]string{
+		"agent-peace measure --runs 2 -- cargo build":            {"cargo build"},
+		"agent-peace measure -- sh -c 'cd x && npm test'":        {"npm test"},
+		`agent-peace compare "ls" "cargo build" "go test ./..."`: {"cargo build", "go test"},
+		"agent-peace measure -- ls && make":                      {"make"},
+	} {
+		if got := heavyLabels(text, nil, 0); !slices.Equal(got, want) {
+			t.Errorf("%q: %q", text, got)
+		}
 	}
 }
 

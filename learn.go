@@ -107,16 +107,26 @@ func currentProject() string {
 // names that their processes will have.
 func heavyLabels(text string, extra []*regexp.Regexp, depth int) (labels []string) {
 	for _, words := range splitCommands(text) {
-		if classify(words, extra, true, depth) == notHeavy {
-			continue
-		}
-		if script, ok := shellScript(normalise(words)); ok {
-			labels = append(labels, heavyLabels(script, extra, depth+1)...)
-		} else {
-			labels = append(labels, jobName(words))
-		}
+		labels = append(labels, commandLabels(words, extra, depth)...)
 	}
 	return labels
+}
+
+func commandLabels(words []string, extra []*regexp.Regexp, depth int) (labels []string) {
+	if classify(words, extra, true, depth) == notHeavy {
+		return nil
+	}
+	program := normalise(words)
+	if script, ok := shellScript(program); ok {
+		return heavyLabels(script, extra, depth+1)
+	}
+	if program[0] == "agent-peace" {
+		for _, inner := range evaluated(program) {
+			labels = append(labels, commandLabels(inner, extra, depth+1)...)
+		}
+		return labels
+	}
+	return []string{jobName(words)}
 }
 
 func (r *reader) labelledJobs(jobs []*process) []labelled {
